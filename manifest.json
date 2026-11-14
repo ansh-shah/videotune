@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "VideoTune",
+  "version": "1.2.0",
+  "minimum_chrome_version": "102",
+  "description": "Move and zoom videos with the keyboard, auto top-align to remove letterboxing above the picture, and hide the cursor when idle.",
+  "permissions": ["storage", "scripting", "activeTab"],
+  "host_permissions": ["*://*.youtube.com/*", "*://*.nebula.tv/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "src/background/service-worker.js"
+  },
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "src/options/options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

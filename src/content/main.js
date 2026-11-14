@@ -1,0 +1,217 @@
+(function () {
+  'use strict';
+
+  const VTX = (globalThis.VTX = globalThis.VTX || {});
+
+  /* Re-injection (the site was re-enabled): re-arm through the closure that
+   * owns the one-time listeners instead of registering a second set. */
+  if (globalThis.__VTX_INIT__ && VTX.main && typeof VTX.main.start === 'function') {
+    try {
+      VTX.main.start();
+    } catch (e) {
+      /* ignore */
+    }
+    return;
+  }
+  globalThis.__VTX_INIT__ = true;
+
+  let eff = null;
+  let running = false;
+
+  function fmt(n) {
+    const v = Math.round(n);
+    return v < 0 ? '−' + Math.abs(v) : String(v);
+  }
+
+  function activeState() {
+    try {
+      const v = VTX.videoFinder.getActiveVideo();
+      if (!v) return null;
+      return VTX.transform.getState(v);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function hud(text) {
+    try {
+      VTX.transform.showHud(text);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function zoomHud() {
+    const s = activeState();
+    if (s) hud('zoom ' + s.scale.toFixed(2) + '×');
+  }
+
+  function axisHud(axis) {
+    const s = activeState();
+    if (s) hud(axis + ' ' + fmt(axis === 'x' ? s.x : s.y) + 'px');
+  }
+
+  const actions = {
+    moveUp: function () {
+      VTX.transform.moveUp();
+      axisHud('y');
+    },
+    moveDown: function () {
+      VTX.transform.moveDown();
+      axisHud('y');
+    },
+    moveLeft: function () {
+      VTX.transform.moveLeft();
+      axisHud('x');
+    },
+    moveRight: function () {
+      VTX.transform.moveRight();
+      axisHud('x');
+    },
+    zoomIn: function () {
+      VTX.transform.zoomIn();
+      zoomHud();
+    },
+    zoomOut: function () {
+      VTX.transform.zoomOut();
+      zoomHud();
+    },
+    reset: function () {
+      VTX.transform.reset();
+      hud('reset');
+    },
+    toggleAutoAlign: function () {
+      Promise.resolve()
+        .then(function () {
+          return VTX.autoAlign.toggle();
+        })
+        .then(function (on) {
+          hud('auto-align ' + (on ? 'on' : 'off'));
+        })
+        .catch(function () {
+          /* ignore */
+        });
+    },
+    hideCursorNow: function () {
+      try {
+        VTX.cursorHide.hideNow();
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  };
+
+  function refresh() {
+    /* A settings change must never re-enable features on a torn-down page. */
+    if (!running) return Promise.resolve();
+    return VTX.settings
+      .effective(location.hostname)
+      .then(function (next) {
+        if (!running) return;
+        eff = next;
+        try {
+          VTX.autoAlign.setEnabled(eff.autoAlign);
+        } catch (e) {
+          /* auto-align unavailable */
+        }
+        try {
+          VTX.cursorHide.setEnabled(eff.cursorHide);
+        } catch (e) {
+          /* cursor-hide unavailable */
+        }
+      })
+      .catch(function () {
+        /* ignore */
+      });
+  }
+
+  function getEff() {
+    return eff;
+  }
+
+  function tearDown(mod) {
+    try {
+      if (mod && typeof mod.teardown === 'function') mod.teardown();
+    } catch (e) {
+      /* module has no teardown, or it threw */
+    }
+  }
+
+  function start() {
+    if (running) return;
+    running = true;
+    try {
+      VTX.transform.init(getEff);
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      VTX.autoAlign.init(getEff);
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      VTX.cursorHide.init(getEff);
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      VTX.keybinds.init(getEff, actions);
+    } catch (e) {
+      /* ignore */
+    }
+    /* Last: init() ends in a scan that emits the current video to everything
+     * subscribed above, so the subscribers have to be started by then. */
+    try {
+      VTX.videoFinder.init();
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      refresh();
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function stop() {
+    if (!running) return;
+    running = false;
+    eff = null;
+    try {
+      VTX.autoAlign.setEnabled(false);
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      VTX.cursorHide.setEnabled(false);
+    } catch (e) {
+      /* ignore */
+    }
+    tearDown(VTX.transform);
+    tearDown(VTX.videoFinder);
+    tearDown(VTX.keybinds);
+    tearDown(VTX.cursorHide);
+    tearDown(VTX.autoAlign);
+  }
+
+  /* Registered once, outside start/stop, so they survive a teardown. */
+  try {
+    chrome.runtime.onMessage.addListener(function (msg) {
+      if (msg && msg.type === 'VTX_TEARDOWN' &&
+          VTX.sites && VTX.sites.matchesUrl(msg.pattern, location.href)) stop();
+    });
+  } catch (e) {
+    /* ignore */
+  }
+
+  try {
+    VTX.settings.onChange(refresh, location.hostname);
+  } catch (e) {
+    /* ignore */
+  }
+
+  VTX.main = { start: start, stop: stop };
+
+  start();
+})();

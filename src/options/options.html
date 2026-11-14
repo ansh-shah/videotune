@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VideoTune Options</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="page">
+    <header class="head">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>VideoTune</h1>
+      <span class="head-note">Changes save automatically</span>
+    </header>
+
+    <section class="card">
+      <h2>Enabled sites</h2>
+      <p class="hint">YouTube and Nebula are included. Add another hostname from the popup while visiting it.</p>
+      <div id="siteList" class="domains"></div>
+    </section>
+
+    <section class="card">
+      <h2>Defaults</h2>
+      <p class="hint">Enabled hosts use these settings unless they have a feature override.</p>
+
+      <div class="row">
+        <label class="label" for="cursorHideDefault">Hide cursor when idle</label>
+        <input type="checkbox" id="cursorHideDefault">
+      </div>
+      <div class="row">
+        <label class="label" for="autoAlignDefault">Auto align to top</label>
+        <input type="checkbox" id="autoAlignDefault">
+      </div>
+      <div class="row">
+        <label class="label" for="cursorIdleMs">Cursor idle delay <span class="unit">ms</span></label>
+        <input type="number" id="cursorIdleMs" min="500" max="10000" step="100">
+      </div>
+      <div class="row">
+        <label class="label" for="zoomStep">Zoom step <span class="unit">fraction</span></label>
+        <input type="number" id="zoomStep" min="0.02" max="0.5" step="0.01">
+      </div>
+      <div class="row">
+        <label class="label" for="moveStepPx">Move step <span class="unit">px</span></label>
+        <input type="number" id="moveStepPx" min="5" max="200" step="1">
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Displays</h2>
+        <button type="button" class="btn" id="recalcDisplay">Recalculate this display</button>
+      </div>
+      <p class="hint">Auto-align uses saved screen measurements to position fullscreen YouTube video. Recalculate outside fullscreen after changing scaling, or if the picture clips at the top.</p>
+      <div id="displayList" class="domains"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Keyboard shortcuts</h2>
+        <button type="button" class="btn" id="resetKeys">Reset to defaults</button>
+      </div>
+      <p class="hint">Click Change, then press the key combination. Escape cancels.</p>
+      <div id="keybinds" class="keybinds"></div>
+    </section>
+
+    <section class="card">
+      <h2>Per-site feature settings</h2>
+      <p class="hint">These overrides come from the popup. Remove an override to use the defaults for that hostname.</p>
+      <div id="domains" class="domains"></div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" hidden>Saved</div>
+
+  <script src="../common/constants.js"></script>
+  <script src="../common/settings.js"></script>
+  <script src="../common/sites.js"></script>
+  <script src="../common/displays.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

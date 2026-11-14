@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>VideoTune</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="head">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"></span>
+        <h1>VideoTune</h1>
+      </div>
+      <div class="host" id="host">…</div>
+    </header>
+
+    <main id="main" hidden>
+      <div class="row" id="siteRow">
+        <span class="row-main">
+          <label class="row-label" id="siteLabel" for="siteEnabled">Enable on this site</label>
+          <span class="pill" id="oncePill" hidden>on for this tab</span>
+        </span>
+        <label class="switch">
+          <input type="checkbox" id="siteEnabled">
+          <span class="track"><span class="thumb"></span></span>
+        </label>
+      </div>
+
+
+      <div class="sep"></div>
+
+      <div id="features">
+        <div class="row">
+          <label class="row-label" for="autoAlign">Auto align to top</label>
+          <label class="switch">
+            <input type="checkbox" id="autoAlign">
+            <span class="track"><span class="thumb"></span></span>
+          </label>
+        </div>
+        <div class="row">
+          <label class="row-label" for="cursorHide">Hide cursor when idle</label>
+          <label class="switch">
+            <input type="checkbox" id="cursorHide">
+            <span class="track"><span class="thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="sep"></div>
+
+        <h2 class="sub">Shortcuts</h2>
+        <ul class="keys" id="keys"></ul>
+      </div>
+
+      <div class="sep"></div>
+
+      <h2 class="sub">This display</h2>
+      <div class="display" id="displayRow">
+        <div class="display-copy">
+          <div class="display-size" id="displaySize">Measuring…</div>
+          <div class="display-meta" id="displayMeta"></div>
+        </div>
+        <button type="button" class="link" id="recalcDisplay">Recalc</button>
+      </div>
+    </main>
+
+    <p class="empty" id="empty" hidden>No controllable page</p>
+
+    <footer class="foot">
+      <button type="button" class="link" id="enableOnce" hidden>Enable once</button>
+      <span class="foot-group">
+        <button type="button" class="link" id="openSites">Sites</button>
+        <button type="button" class="link" id="openOptions">Options</button>
+      </span>
+    </footer>
+  </div>
+
+  <script src="../common/constants.js"></script>
+  <script src="../common/settings.js"></script>
+  <script src="../common/sites.js"></script>
+  <script src="../common/displays.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

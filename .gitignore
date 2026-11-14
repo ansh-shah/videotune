@@ -1,0 +1,8 @@
+.DS_Store
+*.log
+.cursor/
+*.swp
+*~
+node_modules/
+release/
+__pycache__/
