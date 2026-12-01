@@ -1,18 +1,15 @@
 /* VideoTune background service worker (classic worker, MV3).
  *
  * Owns the per-site opt-in list and the dynamic content script registrations.
- * It stays deliberately dormant: no tabs/webNavigation/alarms listeners, so it
- * never wakes up during ordinary browsing. Everything it does is driven by
- * install/startup, permission changes, or an explicit message from the UI.
+ * YouTube tabs report watch time here when the daily limit is enabled.
  */
 
-importScripts('../common/sites.js');
+importScripts('../common/youtube-prefs.js', '../common/sites.js', 'youtube-usage.js');
 
 (function () {
   'use strict';
 
   const S = globalThis.VTX.sites;
-  const CONTENT_FILES = S.CONTENT_FILES;
 
   const SCHEMA_VERSION = 1;
 
@@ -126,7 +123,7 @@ importScripts('../common/sites.js');
         {
           id: rec.id,
           matches: [pattern],
-          js: CONTENT_FILES,
+          js: S.contentFilesForHost(S.hostOf(pattern)),
           allFrames: true,
           runAt: 'document_idle',
           world: 'ISOLATED',
@@ -167,7 +164,7 @@ importScripts('../common/sites.js');
     const registeredIds = {};
     for (const script of registered) {
       if (script && typeof script.id === 'string' && script.id.indexOf('vtx-') === 0) {
-        registeredIds[script.id] = true;
+        registeredIds[script.id] = script;
       }
     }
 
@@ -203,12 +200,17 @@ importScripts('../common/sites.js');
       }
     }
 
-    // (c) wanted but not registered
+    // Existing profiles may still have a registration with an older file list.
     for (const pattern in sites) {
       const rec = sites[pattern];
       if (!registeredIds[rec.id]) {
-        const ok = await registerOne(pattern, rec);
-        if (ok) registeredIds[rec.id] = true;
+        await registerOne(pattern, rec);
+      } else {
+        const js = S.contentFilesForHost(S.hostOf(pattern));
+        const old = registeredIds[rec.id].js || [];
+        if (js.length !== old.length || js.some((path, index) => path !== old[index])) {
+          await chrome.scripting.updateContentScripts([{ id: rec.id, js: js }]);
+        }
       }
     }
 
@@ -240,7 +242,7 @@ importScripts('../common/sites.js');
       try {
         await chrome.scripting.executeScript({
           target: { tabId: tabId, allFrames: true },
-          files: CONTENT_FILES
+          files: S.contentFilesForHost(S.hostOf(pattern))
         });
       } catch (e) {
         /* tab closed, restricted page, or no permission yet — harmless */
@@ -324,7 +326,6 @@ importScripts('../common/sites.js');
       if ((details && details.reason === 'install') || !data.seeded) {
         await seedIfNeeded(true);
       }
-      // Always reconcile: an extension update wipes dynamic registrations.
       await reconcile();
     });
   });
@@ -392,8 +393,13 @@ importScripts('../common/sites.js');
 
     if (msg.type === 'VTX_INJECT_ONCE') {
       // Rides on the activeTab grant from the user's click on the action icon.
-      chrome.scripting
-        .executeScript({ target: { tabId: msg.tabId, allFrames: true }, files: CONTENT_FILES })
+      chrome.tabs.get(msg.tabId)
+        .then(function (tab) {
+          return chrome.scripting.executeScript({
+            target: { tabId: msg.tabId, allFrames: true },
+            files: S.contentFilesForHost(new URL(tab.url).hostname)
+          });
+        })
         .then(
           function () {
             sendResponse({ ok: true });

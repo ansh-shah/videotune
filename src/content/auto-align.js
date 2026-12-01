@@ -13,7 +13,7 @@
 
   /* ---------------------------------------------------------------- tuning */
 
-  var TICK_MS = 500;            // correction loop cadence while enabled
+  var MAX_SETTLE_FRAMES = 4;    // stop even if the player overrides our transform
   var SAMPLE_MS = 4000;         // baked-bar sampler cadence while playing
   var SAMPLE_MAX_MS = 24000;    // sampler cadence ceiling once the minimum holds
   var SAMPLE_STABLE_MAX = 4;    // holds before the cadence is stretched again
@@ -37,23 +37,22 @@
 
   var inited = false;
   var enabled = false;
-  var getSettings = function () { return null; };
 
-  var tickTimer = 0;
   var sampleTimer = 0;
   var fsTimer = 0;
   var frameId = 0;
+  var fullscreenRoot = null;
 
   var trackedVideo = null;      // video we currently have media listeners on
   var videoListeners = [];      // [type, handler] pairs bound to trackedVideo
-  var videoRO = null;           // ResizeObserver on trackedVideo
+  var videoRO = null;           // Watches the video and the player that lays it out
 
-  var converged = false;        // last recompute landed inside the deadzone
   var fitVideo = null;          // video the cached objectFit belongs to
   var fitValue = null;          // cached getComputedStyle(v).objectFit
 
   var userChangeBound = false;
   var videoChangeBound = false;
+  var unsubscribeDisplay = null;
 
   /* Baked-bar sampler state. Rolling minimum is per video source: dark scenes
    * over-report the bar, so the minimum over time converges on the truth. */
@@ -69,6 +68,7 @@
   var firstUsableAt = 0;        // first/last usable sample timestamps — one dark
   var lastUsableAt = 0;         // scene must not pass for a baked-in bar
   var taintedSrcs = Object.create(null);
+  var taintedStreams = new WeakSet();
   var taintedCount = 0;
 
   /* --------------------------------------------------------------- helpers */
@@ -179,11 +179,6 @@
     } catch (e) { /* ignore */ }
   }
 
-  /* Geometry may have moved: make the next tick read again. */
-  function markDirty() {
-    converged = false;
-  }
-
   function invalidateFit() {
     fitVideo = null;
     fitValue = null;
@@ -191,16 +186,13 @@
 
   /* At most one recompute per displayed frame, whatever fired. */
   function scheduleRecompute() {
-    if (!enabled || frameId) return;
-    try {
-      frameId = requestAnimationFrame(function () {
-        frameId = 0;
-        try { recompute(); } catch (e) { /* never throw from a frame callback */ }
-      });
-    } catch (e) {
+    if (!enabled || document.hidden || !trackedVideo || frameId) return;
+    var remaining = MAX_SETTLE_FRAMES;
+    function settle() {
       frameId = 0;
-      recompute();
+      if (recompute() && --remaining > 0) frameId = requestAnimationFrame(settle);
     }
+    frameId = requestAnimationFrame(settle);
   }
 
   function cancelScheduled() {
@@ -212,12 +204,17 @@
 
   /* --------------------------------------------------- baked-bar sampler */
 
-  function isTainted(src) {
-    return !!src && taintedSrcs[src] === true;
+  function isTainted(v) {
+    var src = srcOf(v);
+    return src ? taintedSrcs[src] === true : taintedStreams.has(v.srcObject || v);
   }
 
-  function markTainted(src) {
-    if (!src || taintedSrcs[src]) return;
+  function markTainted(v) {
+    var src = srcOf(v);
+    if (!src) {
+      taintedStreams.add(v.srcObject || v);
+      return;
+    }
     if (taintedCount >= TAINT_CACHE_MAX) {
       taintedSrcs = Object.create(null);
       taintedCount = 0;
@@ -276,8 +273,7 @@
     if (!(v.readyState >= 2)) return -1;
     if (!v.videoWidth || !v.videoHeight) return -1;
 
-    var src = srcOf(v);
-    if (isTainted(src)) return -1;
+    if (isTainted(v)) return -1;
     if (!ensureCtx()) return -1;
 
     var data;
@@ -285,8 +281,12 @@
       ctx.drawImage(v, 0, 0, SW, SH);
       data = ctx.getImageData(0, 0, SW, SH).data;
     } catch (e) {
-      // Tainted canvas (cross-origin media, e.g. YouTube): never sample this src again.
-      if (e && (e.name === 'SecurityError' || e.code === 18)) markTainted(src);
+      if (e && (e.name === 'SecurityError' || e.code === 18)) {
+        markTainted(v);
+        // A tainted canvas stays unreadable even after the source changes.
+        ctx = null;
+        canvas = null;
+      }
       return -1;
     }
     if (!data) return -1;
@@ -312,10 +312,9 @@
   }
 
   function sampleNow() {
-    if (!enabled) return;
-    if (isYouTubeHost()) return; // YouTube frames always taint the canvas
-    var v = activeVideo();
-    if (!v) return;
+    var v = trackedVideo;
+    if (!enabled || document.hidden || !v || !v.isConnected || v.seeking ||
+        v.readyState < 2 || !v.videoWidth || !v.videoHeight) return;
 
     var src = srcOf(v);
     syncSampleSrc(src);
@@ -335,13 +334,9 @@
     if (lowered) sampleMinRows = rows;
 
     if (lowered || (!wasConfident && hasConfidence())) {
-      // Either the estimate tightened or the push just became trustworthy;
-      // both change geometry. The next tick would correct anyway, but do it
-      // right away so the picture settles fast.
       sampleStable = 0;
       sampleIntervalMs = SAMPLE_MS;
-      markDirty();
-      recompute();
+      scheduleRecompute();
       return;
     }
 
@@ -448,10 +443,10 @@
   }
 
   function recompute() {
-    if (!enabled) return;
+    if (!enabled || document.hidden) return;
 
-    var v = activeVideo();
-    if (!v) return;
+    var v = trackedVideo;
+    if (!v || !v.isConnected) return;
     if (!v.videoWidth || !v.videoHeight) {
       if (!useYouTube16x9()) return; // metadata not in yet; YouTube can assume 16:9
     }
@@ -507,32 +502,25 @@
     // fold it into the target so the loop doesn't fight manual moves.
     var delta = refTop + st.y - contentTop;
     if (!isFinite(delta)) return;
-    if (Math.abs(delta) < CONVERGED_PX) { converged = true; return; }
+    if (Math.abs(delta) < CONVERGED_PX) return;
 
     var vh = 0;
     try { vh = window.innerHeight || document.documentElement.clientHeight || 0; } catch (e) { vh = 0; }
     if (!vh) vh = 1080;
 
     var next = clamp(st.baseY + DAMPING * delta, -vh, vh);
-    if (Math.abs(next - st.baseY) < 0.01) { converged = true; return; }
+    if (Math.abs(next - st.baseY) < 0.01) return;
 
-    converged = false;
     setBaseY(v, next);
+    return true;
   }
 
   /* --------------------------------------------------- video bookkeeping */
 
-  /* Every geometry change the dropped scroll listener could have proxied for
-   * shows up here as a size change on the video itself. */
   function ensureVideoRO() {
     if (videoRO || typeof ResizeObserver !== 'function') return videoRO;
     try {
-      videoRO = new ResizeObserver(safe(function () {
-        if (!enabled) return;
-        invalidateFit();
-        markDirty();
-        scheduleRecompute();
-      }));
+      videoRO = new ResizeObserver(onResize);
     } catch (e) {
       videoRO = null;
     }
@@ -540,12 +528,14 @@
   }
 
   function detachVideoListeners() {
+    stopSampling();
+    cancelScheduled();
     if (trackedVideo) {
       for (var i = 0; i < videoListeners.length; i++) {
         try { trackedVideo.removeEventListener(videoListeners[i][0], videoListeners[i][1], true); } catch (e) { /* ignore */ }
       }
       if (videoRO) {
-        try { videoRO.unobserve(trackedVideo); } catch (e) { /* ignore */ }
+        videoRO.disconnect();
       }
     }
     videoListeners = [];
@@ -555,110 +545,97 @@
 
   function attachVideoListeners(v) {
     if (!v || trackedVideo === v) return;
-    detachVideoListeners();
-    if (!v) return;
-
-    var onMeta = safe(function () { markDirty(); recompute(); });
-    var onSeeked = safe(function () { markDirty(); sampleNow(); recompute(); });
-    var onLoadedData = safe(function () { markDirty(); sampleNow(); recompute(); });
-    var onPlaying = safe(function () { markDirty(); sampleNow(); recompute(); });
-    var onResizeEvt = safe(function () { invalidateFit(); markDirty(); recompute(); });
 
     videoListeners = [
-      ['loadedmetadata', onMeta],
-      ['seeked', onSeeked],
-      ['loadeddata', onLoadedData],
-      ['playing', onPlaying],
-      ['resize', onResizeEvt]
+      ['loadedmetadata', onResize],
+      ['resize', onResize],
+      ['seeked', refreshPlayer],
+      ['loadeddata', refreshPlayer],
+      ['playing', refreshPlayer]
     ];
+    if (!isYouTubeHost()) {
+      ['pause', 'ended', 'seeking', 'waiting', 'emptied', 'error'].forEach(function (event) {
+        videoListeners.push([event, stopSampling]);
+      });
+    }
 
     trackedVideo = v;
     for (var i = 0; i < videoListeners.length; i++) {
       try { v.addEventListener(videoListeners[i][0], videoListeners[i][1], true); } catch (e) { /* ignore */ }
     }
     if (ensureVideoRO()) {
-      try { videoRO.observe(v); } catch (e) { /* ignore */ }
+      videoRO.observe(v);
+      if (v.parentElement) videoRO.observe(v.parentElement);
     }
   }
 
   function syncTrackedVideo() {
     var v = activeVideo();
     if (v === trackedVideo) return v;
-    if (!v) {
-      /* The finder briefly lost the video (nav / layout thrash). Tearing down
-       * here would reset the alignment visibly for no reason — keep the
-       * listeners and the applied baseY until a real replacement shows up, and
-       * only let go once the tracked element is actually detached. */
-      if (trackedVideo && !trackedVideo.isConnected) {
-        markDirty();
-        detachVideoListeners();
-      }
-      return null;
-    }
     var prev = trackedVideo;
-    markDirty();
     detachVideoListeners();
     if (prev && prev.isConnected) setBaseY(prev, 0);
-    syncSampleSrc(srcOf(v));
-    attachVideoListeners(v);
+    if (v) {
+      syncSampleSrc(srcOf(v));
+      attachVideoListeners(v);
+    }
     return v;
   }
 
-  /* ---------------------------------------------------------- timers */
-
-  function startTimers() {
-    if (!tickTimer) {
-      tickTimer = setInterval(safe(function () {
-        if (!enabled) return;
-        if (document.hidden) return; // media tabs are exempt from timer throttling
-        var v = syncTrackedVideo();
-        // A paused, converged video cannot have moved without an event that
-        // re-arms us, so skip the layout reads entirely.
-        if (converged && v && v.paused) return;
-        recompute();
-      }), TICK_MS);
-    }
-    if (!sampleTimer && !isYouTubeHost()) {
-      sampleTimer = setInterval(safe(function () {
-        if (!enabled) return;
-        if (document.hidden) return;
-        var v = activeVideo();
-        if (!v || v.paused) return; // only while playing
-        if (Date.now() - lastSampleAt < sampleIntervalMs) return;
-        sampleNow();
-      }), SAMPLE_MS);
-    }
+  function stopSampling() {
+    if (sampleTimer) clearTimeout(sampleTimer);
+    sampleTimer = 0;
   }
 
-  function stopTimers() {
-    if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
-    if (sampleTimer) { clearInterval(sampleTimer); sampleTimer = 0; }
+  function scheduleSample() {
+    var v = trackedVideo;
+    if (!enabled || document.hidden || !v || !v.isConnected || v.paused || v.ended ||
+        v.seeking || v.readyState < 3 || !v.videoWidth || !v.videoHeight ||
+        ctxUnavailable || isTainted(v)) return;
+    sampleTimer = setTimeout(function () {
+      sampleTimer = 0;
+      if (!v.paused && !v.ended && !v.seeking && v.readyState >= 3) sampleNow();
+      scheduleSample();
+    }, Math.max(0, lastSampleAt + sampleIntervalMs - Date.now()));
+  }
+
+  function refreshPlayer(event) {
+    if (!enabled || document.hidden || !trackedVideo) return;
+    if (!isYouTubeHost()) {
+      stopSampling();
+      syncSampleSrc(srcOf(trackedVideo));
+      if ((event && event.type === 'seeked') || Date.now() - lastSampleAt >= sampleIntervalMs) sampleNow();
+      scheduleSample();
+    }
+    scheduleRecompute();
+  }
+
+  function stopWork() {
+    cancelScheduled();
+    stopSampling();
+    if (fsTimer) clearTimeout(fsTimer);
+    fsTimer = 0;
   }
 
   /* ------------------------------------------------------------- API */
 
   function setEnabled(on) {
     on = !!on;
-    if (on === enabled) {
-      if (on) startTimers();
-      return;
-    }
+    if (on === enabled) return;
     enabled = on;
+    syncFullscreenRoot();
 
     if (on) {
-      invalidateFit();
-      markDirty();
-      var v = activeVideo();
-      if (v) {
-        syncSampleSrc(srcOf(v));
-        attachVideoListeners(v);
+      if (VTX.displays && typeof VTX.displays.onChange === 'function') {
+        unsubscribeDisplay = VTX.displays.onChange(scheduleRecompute);
       }
-      startTimers();
-      sampleNow();
-      recompute();
+      invalidateFit();
+      syncTrackedVideo();
+      refreshPlayer();
     } else {
-      stopTimers();
-      cancelScheduled();
+      if (unsubscribeDisplay) unsubscribeDisplay();
+      unsubscribeDisplay = null;
+      stopWork();
       var cur = activeVideo();
       var prev = trackedVideo;
       detachVideoListeners();
@@ -687,38 +664,53 @@
   var onResize = safe(function () {
     if (!enabled) return;
     invalidateFit();
-    markDirty();
     scheduleRecompute();
   });
 
   var onFsChange = safe(function () {
-    if (!enabled) return;
-    invalidateFit();
-    markDirty();
-    scheduleRecompute();
+    syncFullscreenRoot();
+    if (!enabled || document.hidden || !trackedVideo) return;
+    onResize();
     // Fullscreen transitions relayout asynchronously; correct again after.
     if (fsTimer) clearTimeout(fsTimer);
     fsTimer = setTimeout(safe(function () {
       fsTimer = 0;
-      if (!enabled) return;
-      invalidateFit();
-      markDirty();
-      recompute();
+      onResize();
     }), FS_SETTLE_MS);
   });
 
   var onVisibility = safe(function () {
-    if (!enabled || document.hidden) return;
+    if (!enabled) return;
+    syncFullscreenRoot();
+    if (document.hidden) {
+      stopWork();
+      return;
+    }
     invalidateFit();
-    markDirty();
     syncTrackedVideo();
-    recompute();
-    var v = activeVideo();
-    if (v && !v.paused && Date.now() - lastSampleAt >= sampleIntervalMs) sampleNow();
+    refreshPlayer();
   });
 
-  function init(settingsGetter) {
-    if (typeof settingsGetter === 'function') getSettings = settingsGetter;
+  // A fullscreen player can finish a position transition without changing size.
+  function onLayoutEnd(event) {
+    if (trackedVideo && event.target.contains && event.target.contains(trackedVideo)) onResize();
+  }
+
+  function syncFullscreenRoot() {
+    var root = enabled && !document.hidden ? document.fullscreenElement : null;
+    if (root === fullscreenRoot) return;
+    if (fullscreenRoot) {
+      fullscreenRoot.removeEventListener('transitionend', onLayoutEnd, true);
+      fullscreenRoot.removeEventListener('animationend', onLayoutEnd, true);
+    }
+    fullscreenRoot = root;
+    if (root) {
+      root.addEventListener('transitionend', onLayoutEnd, true);
+      root.addEventListener('animationend', onLayoutEnd, true);
+    }
+  }
+
+  function init() {
     if (inited) return;
     inited = true;
 
@@ -730,11 +722,7 @@
 
     try {
       if (!userChangeBound && VTX.transform && typeof VTX.transform.onUserChange === 'function') {
-        VTX.transform.onUserChange(safe(function () {
-          if (!enabled) return;
-          markDirty();
-          recompute();
-        }));
+        VTX.transform.onUserChange(scheduleRecompute);
         userChangeBound = true;
       }
     } catch (e) { /* ignore */ }
@@ -742,9 +730,9 @@
     try {
       if (!videoChangeBound && VTX.videoFinder && typeof VTX.videoFinder.onVideoChange === 'function') {
         VTX.videoFinder.onVideoChange(safe(function (v) {
-          if (!enabled) { detachVideoListeners(); return; }
+          if (!enabled) return;
           syncTrackedVideo();
-          if (v) { sampleNow(); recompute(); }
+          if (v) refreshPlayer();
         }));
         videoChangeBound = true;
       }
@@ -753,22 +741,12 @@
     try {
       if (VTX.displays && typeof VTX.displays.init === 'function') {
         VTX.displays.init({ content: true });
-        if (typeof VTX.displays.onChange === 'function') {
-          VTX.displays.onChange(safe(function () {
-            if (!enabled) return;
-            markDirty();
-            scheduleRecompute();
-          }));
-        }
       }
     } catch (e) { /* ignore */ }
   }
 
   function teardown() {
     setEnabled(false);
-    stopTimers();
-    cancelScheduled();
-    if (fsTimer) { clearTimeout(fsTimer); fsTimer = 0; }
 
     try { window.removeEventListener('resize', onResize, true); } catch (e) { /* ignore */ }
     try { document.removeEventListener('fullscreenchange', onFsChange, true); } catch (e) { /* ignore */ }

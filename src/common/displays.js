@@ -13,8 +13,8 @@
 
   let memory = Object.create(null); // id -> profile
   let currentProfile = null;
-  let changeListeners = [];
-  let inited = false;
+  const changeListeners = new Set();
+  let storageRevision = 0;
   let contentBound = false;
   let resizeTimer = 0;
   let writing = false;
@@ -201,9 +201,9 @@
   }
 
   function emitChange() {
-    for (let i = 0; i < changeListeners.length; i++) {
+    for (const listener of changeListeners) {
       try {
-        changeListeners[i](currentProfile);
+        listener(currentProfile);
       } catch (e) {
         /* never throw from listeners */
       }
@@ -306,26 +306,37 @@
     return measure();
   }
 
-  function onChange(cb) {
-    if (typeof cb === 'function') changeListeners.push(cb);
+  function onStorageChanged(changes) {
+    if (!changes[STORAGE_KEY] || writing) return;
+    storageRevision++;
+    const next = changes[STORAGE_KEY].newValue;
+    memory = isObj(next) ? next : Object.create(null);
+    for (const id in memory) {
+      if (isObj(memory[id])) memory[id] = normalize(memory[id]);
+    }
+    syncCurrentFromMemory();
+    emitChange();
   }
 
-  function watchStorage() {
-    try {
-      chrome.storage.onChanged.addListener(function (changes, area) {
-        if (area !== 'local' || !changes || !changes[STORAGE_KEY]) return;
-        if (writing) return;
-        const next = changes[STORAGE_KEY].newValue;
-        memory = isObj(next) ? next : Object.create(null);
-        for (const id in memory) {
-          if (isObj(memory[id])) memory[id] = normalize(memory[id]);
-        }
+  function onChange(cb) {
+    changeListeners.add(cb);
+    if (changeListeners.size === 1) {
+      chrome.storage.local.onChanged.addListener(onStorageChanged);
+      const revision = ++storageRevision;
+      // A popup may have recalculated the screen while auto-align was off.
+      loadAll().then(function (all) {
+        if (revision !== storageRevision) return;
+        memory = all;
         syncCurrentFromMemory();
         emitChange();
       });
-    } catch (e) {
-      /* storage events unavailable */
     }
+    return function () {
+      if (changeListeners.delete(cb) && changeListeners.size === 0) {
+        storageRevision++;
+        chrome.storage.local.onChanged.removeListener(onStorageChanged);
+      }
+    };
   }
 
   function onResize() {
@@ -367,10 +378,6 @@
 
   function init(opts) {
     opts = opts || {};
-    if (!inited) {
-      inited = true;
-      watchStorage();
-    }
     ensure();
     if (opts.content && !contentBound) {
       contentBound = true;

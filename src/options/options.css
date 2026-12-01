@@ -83,6 +83,9 @@ h2 {
   font-size: 12px;
 }
 
+.limit-error { margin: 6px 0 0; color: var(--danger); font-size: 12px; }
+#dailyLimitMinutes:disabled { opacity: 0.55; }
+
 .row {
   display: flex;
   align-items: center;

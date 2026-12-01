@@ -2,26 +2,26 @@
   'use strict';
 
   const VTX = (globalThis.VTX = globalThis.VTX || {});
-
-  /* Re-injection into a page we already run in: keep the existing instance so
-   * VTX.main.start() re-arms it. Replacing it would orphan the old observer,
-   * timers and listeners with no way left to shut them down. */
+  // Re-injection reuses the instance and its subscriptions.
   if (VTX.videoFinder) return;
 
   const MIN_AREA = 200 * 100;
-  const CACHE_MS = 500;
-  const DEBOUNCE_MS = 300;
-  const POLL_MS = 1500;
+  const SETTLE_MS = 150;
+  const PLAYBACK_EVENTS = ['playing', 'pause', 'ended', 'loadeddata'];
+  const listeners = new Set();
+  const styledElements = new Set();
 
+  let videos = new Set();
   let cached = null;
-  let cachedAt = 0;
   let lastVideo = null;
-  let lastScanCount = 0;
-  let listeners = [];
   let started = false;
-  let debounceTimer = 0;
-  let observer = null;
-  let pollTimer = 0;
+  let needsDiscovery = true;
+  let needsMeasure = true;
+  let checkTimer = 0;
+  let mutations = null;
+  let playerStyles = null;
+  let resizes = null;
+  let intersections = null;
 
   function visibleArea(rect, vw, vh) {
     const left = Math.max(rect.left, 0);
@@ -34,220 +34,196 @@
     return w * h;
   }
 
-  function isPlaying(v) {
-    try {
-      return !v.paused && !v.ended && v.readyState >= 2;
-    } catch (e) {
-      return false;
-    }
-  }
-
   function compute() {
     let best = null;
     let bestArea = 0;
     let bestPlaying = false;
-    let videos;
-    try {
-      videos = document.querySelectorAll('video');
-    } catch (e) {
-      lastScanCount = 0;
-      return null;
-    }
-    lastScanCount = videos.length;
-    /* Viewport size is loop-invariant; reading it per video forces a layout
-     * read for every candidate. */
-    const vw = window.innerWidth || 0;
-    const vh = window.innerHeight || 0;
-    for (let i = 0; i < videos.length; i++) {
-      const v = videos[i];
-      if (!v || !v.isConnected) continue;
-      let rect;
-      try {
-        rect = v.getBoundingClientRect();
-      } catch (e) {
-        continue;
-      }
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    for (const video of videos) {
+      if (!video.isConnected) continue;
+      const rect = video.getBoundingClientRect();
       if (rect.width * rect.height <= MIN_AREA) continue;
       const area = visibleArea(rect, vw, vh);
       if (area <= 0) continue;
-      const playing = isPlaying(v);
-      if (best === null || area > bestArea + 1) {
-        best = v;
-        bestArea = area;
-        bestPlaying = playing;
-      } else if (Math.abs(area - bestArea) <= 1 && playing && !bestPlaying) {
-        best = v;
+      const playing = !video.paused && !video.ended && video.readyState >= 2;
+      if (!best || area > bestArea + 1 || (Math.abs(area - bestArea) <= 1 && playing && !bestPlaying)) {
+        best = video;
         bestArea = area;
         bestPlaying = playing;
       }
     }
-    return best;
+    // A connected player can briefly measure 0 × 0 during a fullscreen or SPA transition.
+    return best || (lastVideo && lastVideo.isConnected ? lastVideo : null);
+  }
+
+  function stopWatchingStyles() {
+    playerStyles.disconnect();
+    styledElements.clear();
+    document.removeEventListener('transitionend', onAnimationEnd, true);
+    document.removeEventListener('animationend', onAnimationEnd, true);
+  }
+
+  function watchStyles(next) {
+    stopWatchingStyles();
+    // A CSS transform can bring a small player above MIN_AREA or change the
+    // largest of several players without firing ResizeObserver.
+    if (!next.size || (next.size === 1 && next.has(cached))) return;
+    document.addEventListener('transitionend', onAnimationEnd, true);
+    document.addEventListener('animationend', onAnimationEnd, true);
+    for (const video of next) {
+      for (let el = video; el && !styledElements.has(el); el = el.parentElement) {
+        styledElements.add(el);
+        playerStyles.observe(el, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+      }
+    }
+  }
+
+  function discover() {
+    needsDiscovery = false;
+    const next = new Set(document.querySelectorAll('video'));
+    for (const video of videos) {
+      if (!next.has(video)) {
+        resizes.unobserve(video);
+        intersections.unobserve(video);
+      }
+    }
+    for (const video of next) {
+      if (!videos.has(video)) {
+        resizes.observe(video);
+        intersections.observe(video);
+      }
+    }
+    watchStyles(next);
+
+    if (next.size > 1 && videos.size <= 1) {
+      window.addEventListener('scroll', scheduleMeasure, { capture: true, passive: true });
+      for (const type of PLAYBACK_EVENTS) document.addEventListener(type, onMediaChange, true);
+    } else if (next.size <= 1 && videos.size > 1) {
+      stopComparingVideos();
+    }
+    videos = next;
   }
 
   function getActiveVideo() {
-    const now = Date.now();
-    if (cachedAt && now - cachedAt < CACHE_MS) {
-      if (cached === null || cached.isConnected) return cached;
+    if (!started) return null;
+    if (document.hidden) return cached && cached.isConnected ? cached : null;
+    if (needsDiscovery) discover();
+    if (needsMeasure || (cached && !cached.isConnected)) {
+      cached = compute();
+      needsMeasure = false;
+      if (videos.size === 1 && cached && styledElements.size) stopWatchingStyles();
     }
-    cached = compute();
-    /* Sticky: during SPA navigations and player rebuilds the video can briefly
-     * measure 0×0 or drop out of the scan for a beat. Reporting null then makes
-     * downstream consumers tear down transforms and visibly re-align, so keep
-     * the last known video for as long as it is still attached. A genuinely
-     * removed video fails isConnected and null propagates as before. */
-    if (!cached && lastVideo && lastVideo.isConnected) cached = lastVideo;
-    cachedAt = now;
     return cached;
   }
 
-  function invalidate() {
-    cachedAt = 0;
-    cached = null;
-  }
-
-  /* Poll only once this frame is known to hold a video element, and only while
-   * the tab is visible. A video can appear only through a DOM mutation, so the
-   * observer alone covers the empty case and video-less frames cost nothing. */
-  function shouldPoll() {
-    if (!started) return false;
-    try {
-      if (document.hidden) return false;
-    } catch (e) {
-      /* treat an unreadable visibility state as visible */
-    }
-    return lastScanCount > 0 || lastVideo !== null;
-  }
-
-  function syncPolling() {
-    const want = shouldPoll();
-    if (want && !pollTimer) {
-      pollTimer = setInterval(check, POLL_MS);
-    } else if (!want && pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = 0;
-    }
-  }
-
   function check() {
-    /* The CACHE_MS cache already keeps repeated callers cheap; force a fresh
-     * scan only when nothing has computed one for a whole poll interval. */
-    const now = Date.now();
-    if (!cachedAt || now - cachedAt >= POLL_MS) invalidate();
-    let v = null;
-    try {
-      v = getActiveVideo();
-    } catch (e) {
-      v = null;
+    if (!started || document.hidden) return;
+    const video = getActiveVideo();
+    if (video === lastVideo) return;
+    lastVideo = video;
+    for (const cb of listeners) {
+      try { cb(video); } catch (e) { /* keep notifying the other subscribers */ }
     }
-    if (v === lastVideo) {
-      syncPolling();
-      return;
+  }
+
+  function scheduleMeasure() {
+    if (!started || document.hidden || (!videos.size && !needsDiscovery)) return;
+    needsMeasure = true;
+    if (checkTimer) return;
+    checkTimer = setTimeout(function () {
+      checkTimer = 0;
+      check();
+    }, SETTLE_MS);
+  }
+
+  function containsVideo(nodes) {
+    for (const node of nodes) {
+      if (node.localName === 'video' || (node.firstElementChild && node.querySelector('video'))) return true;
     }
-    lastVideo = v;
-    syncPolling();
-    for (let i = 0; i < listeners.length; i++) {
-      try {
-        listeners[i](v);
-      } catch (e) {
-        /* never throw from listeners */
+    return false;
+  }
+
+  function onMutations(records) {
+    if (!started || document.hidden || needsDiscovery) return;
+    for (const record of records) {
+      if (containsVideo(record.addedNodes) || containsVideo(record.removedNodes)) {
+        needsDiscovery = true;
+        scheduleMeasure();
+        return;
       }
     }
   }
 
-  function scheduleCheck() {
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(function () {
-      debounceTimer = 0;
-      try {
-        if (document.hidden) return;
-      } catch (e) {
-        /* treat an unreadable visibility state as visible */
-      }
-      check();
-    }, DEBOUNCE_MS);
+  function onMediaChange(event) {
+    if (videos.has(event.target)) scheduleMeasure();
+  }
+
+  function onAnimationEnd(event) {
+    if (styledElements.has(event.target)) scheduleMeasure();
   }
 
   function onFullscreenChange() {
-    invalidate();
+    needsMeasure = true;
     check();
+  }
+
+  function stopComparingVideos() {
+    window.removeEventListener('scroll', scheduleMeasure, true);
+    for (const type of PLAYBACK_EVENTS) document.removeEventListener(type, onMediaChange, true);
+  }
+
+  function stopObserving() {
+    mutations.disconnect();
+    stopWatchingStyles();
+    resizes.disconnect();
+    intersections.disconnect();
+    stopComparingVideos();
+    clearTimeout(checkTimer);
+    checkTimer = 0;
+    videos.clear();
+    needsDiscovery = true;
+    needsMeasure = true;
   }
 
   function onVisibilityChange() {
-    let hidden = false;
-    try {
-      hidden = !!document.hidden;
-    } catch (e) {
-      hidden = false;
+    if (document.hidden) {
+      stopObserving();
+    } else {
+      mutations.observe(document, { childList: true, subtree: true });
+      check();
     }
-    if (hidden) {
-      /* Stop polling; the observer stays connected and its callback bails. */
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = 0;
-      }
-      return;
-    }
-    invalidate();
-    check();
   }
 
   function onVideoChange(cb) {
-    if (typeof cb !== 'function') return;
-    listeners.push(cb);
+    if (typeof cb === 'function') listeners.add(cb);
+    return function () { listeners.delete(cb); };
   }
 
   function init() {
     if (started) return;
     started = true;
-    try {
-      observer = new MutationObserver(scheduleCheck);
-      observer.observe(document.documentElement, { childList: true, subtree: true });
-    } catch (e) {
-      /* documentElement may be unavailable in exotic frames */
-      observer = null;
-    }
-    try {
-      document.addEventListener('fullscreenchange', onFullscreenChange, true);
-      document.addEventListener('visibilitychange', onVisibilityChange, true);
-    } catch (e) {
-      /* ignore */
-    }
-    check();
+    mutations = new MutationObserver(onMutations);
+    playerStyles = new MutationObserver(scheduleMeasure);
+    resizes = new ResizeObserver(scheduleMeasure);
+    intersections = new IntersectionObserver(scheduleMeasure, { threshold: [0, 0.25, 0.5, 0.75, 1] });
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('fullscreenchange', onFullscreenChange, true);
+    window.addEventListener('resize', scheduleMeasure);
+    onVisibilityChange();
   }
 
   function teardown() {
+    if (!started) return;
     started = false;
-    if (observer) {
-      try {
-        observer.disconnect();
-      } catch (e) {
-        /* ignore */
-      }
-      observer = null;
-    }
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = 0;
-    }
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = 0;
-    }
-    try {
-      document.removeEventListener('fullscreenchange', onFullscreenChange, true);
-      document.removeEventListener('visibilitychange', onVisibilityChange, true);
-    } catch (e) {
-      /* ignore */
-    }
-    /* `listeners` is deliberately kept. Subscriptions are page-lifetime: each
-     * subscriber binds once and never re-subscribes, so clearing the array
-     * here would permanently lose video-change events after a restart. Nothing
-     * can emit while torn down anyway (observer, timers and events are all
-     * gone) and every callback is guarded by its own started/enabled flag. */
+    stopObserving();
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    document.removeEventListener('fullscreenchange', onFullscreenChange, true);
+    window.removeEventListener('resize', scheduleMeasure);
     cached = null;
-    cachedAt = 0;
     lastVideo = null;
-    lastScanCount = 0;
+    // Subscribers that stay bound across an extension restart receive the next selection.
   }
 
   VTX.videoFinder = {

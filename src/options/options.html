@@ -14,6 +14,24 @@
       <span class="head-note">Changes save automatically</span>
     </header>
 
+    <section class="card" id="youtube-limits" aria-labelledby="youtubeHeading">
+      <h2 id="youtubeHeading">YouTube limits</h2>
+      <p class="hint" id="watchLimitHelp">Time counts while a video, live stream or Short plays on its own YouTube page in a visible tab. When you reach your limit, playback pauses until midnight on this device.</p>
+      <div class="row">
+        <label class="label" for="dailyLimitEnabled">Limit daily watch time</label>
+        <input type="checkbox" id="dailyLimitEnabled" aria-describedby="watchLimitHelp" disabled>
+      </div>
+      <div class="row">
+        <label class="label" for="dailyLimitMinutes">Minutes per day</label>
+        <input type="number" id="dailyLimitMinutes" value="30" min="1" max="1440" step="1" required disabled>
+      </div>
+      <div class="row">
+        <label class="label" for="blockShorts">Block the Shorts feed</label>
+        <input type="checkbox" id="blockShorts" disabled>
+      </div>
+      <p class="limit-error" id="limitError" role="alert" hidden></p>
+    </section>
+
     <section class="card">
       <h2>Enabled sites</h2>
       <p class="hint">YouTube and Nebula are included. Add another hostname from the popup while visiting it.</p>
@@ -77,6 +95,7 @@
   <script src="../common/settings.js"></script>
   <script src="../common/sites.js"></script>
   <script src="../common/displays.js"></script>
+  <script src="../common/youtube-prefs.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

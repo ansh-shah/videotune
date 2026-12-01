@@ -211,6 +211,16 @@ h1 {
   min-width: 0;
 }
 
+.limits-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+
+.limits-head .sub { margin: 0; }
+.limits-head a { text-decoration: none; }
+
 .display-size {
   font-variant-numeric: tabular-nums;
 }

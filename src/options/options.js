@@ -99,6 +99,68 @@
     });
   }
 
+  function wireYouTubeLimits() {
+    const prefs = VTX.youtubePrefs;
+    const enabled = document.getElementById('dailyLimitEnabled');
+    const minutes = document.getElementById('dailyLimitMinutes');
+    const shorts = document.getElementById('blockShorts');
+    const error = document.getElementById('limitError');
+    let saved = null;
+
+    function render(next) {
+      if (!saved || next.dailyMinutes !== saved.dailyMinutes) {
+        enabled.checked = next.dailyMinutes > 0;
+        minutes.disabled = !enabled.checked;
+        if (enabled.checked) minutes.value = String(next.dailyMinutes);
+      }
+      shorts.checked = next.blockShorts;
+      enabled.disabled = false;
+      shorts.disabled = false;
+      saved = next;
+    }
+
+    function showError(message) {
+      error.textContent = message;
+      error.hidden = false;
+    }
+
+    async function save(operation) {
+      error.hidden = true;
+      try {
+        await operation;
+        flashSaved();
+      } catch (e) {
+        const previous = saved;
+        saved = null;
+        render(previous);
+        showError("Couldn't save this change. Try again.");
+      }
+    }
+
+    enabled.addEventListener('change', function () {
+      if (!minutes.validity.valid || !minutes.value) minutes.value = String(saved.dailyMinutes || 30);
+      minutes.disabled = !enabled.checked;
+      save(prefs.setDailyMinutes(enabled.checked ? minutes.valueAsNumber : 0));
+    });
+    minutes.addEventListener('change', function () {
+      if (!minutes.validity.valid) {
+        minutes.value = String(saved.dailyMinutes || 30);
+        showError('Enter a whole number of minutes from 1 to 1440.');
+        return;
+      }
+      save(prefs.setDailyMinutes(minutes.valueAsNumber));
+    });
+    shorts.addEventListener('change', function () {
+      save(prefs.setBlockShorts(shorts.checked));
+    });
+    prefs.onChange(render);
+    prefs.read().then(function (initial) {
+      if (!saved) render(initial);
+    }, function () {
+      if (!saved) showError("Couldn't load your YouTube limits. Reopen Options to try again.");
+    });
+  }
+
   /* ---------- defaults ---------- */
 
   function renderDefaults() {
@@ -523,6 +585,7 @@
   }
 
   function start() {
+    wireYouTubeLimits();
     loadSites();
     watchSites();
     loadDisplays();

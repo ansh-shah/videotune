@@ -45,7 +45,7 @@ function background(options = {}) {
     }
   };
   const ctx = context({ chrome });
-  ctx.importScripts = file => load(ctx, path.posix.normalize('src/background/' + file));
+  ctx.importScripts = (...files) => files.forEach(file => load(ctx, path.posix.normalize('src/background/' + file)));
   load(ctx, 'src/background/service-worker.js');
   function send(message) {
     return new Promise((resolve, reject) => {

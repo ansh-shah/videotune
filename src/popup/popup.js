@@ -83,6 +83,7 @@
     count: 0
   };
   var writing = false;
+  var refreshYouTube = null;
 
   function sites() {
     return VTX.sites || null;
@@ -181,7 +182,7 @@
   }
 
   function loadSites() {
-    return sendMessage({ type: 'VTX_LIST_SITES' }).then(function (res) {
+    return sendMessage({ type: 'VTX_LIST_SITES' }).then(async function (res) {
       var map = (res && res.sites) || {};
       var patterns = Object.keys(map);
       state.count = patterns.length;
@@ -195,8 +196,14 @@
       state.enabled = !!state.activePattern;
       state.required = state.enabled && !!map[state.activePattern].required;
       if (state.enabled) {
+        state.once = false;
         var entry = map[state.activePattern] || {};
         state.scope = entry.scope === 'host' ? 'host' : 'domain';
+      } else {
+        // A one-time grant can outlive the popup that enabled it.
+        const status = await chrome.tabs.sendMessage(state.tabId, { type: 'VTX_CONTENT_STATUS' }, { frameId: 0 })
+          .catch(function () { return null; });
+        state.once = !!(status && status.running);
       }
       state.pattern = derivePattern(state.scope);
     });
@@ -219,6 +226,7 @@
 
     els.enableOnce.hidden = live;
     els.openSites.textContent = 'Sites (' + state.count + ')';
+    if (refreshYouTube) refreshYouTube();
   }
 
   function requestEnable() {
@@ -294,6 +302,62 @@
   }
 
   /* ---------- features ---------- */
+
+  function wireYouTubeLimits() {
+    const api = VTX.youtubePrefs;
+    if (!api.isYouTubeHost(state.hostname)) return;
+    const section = document.getElementById('youtubeLimits');
+    const time = document.getElementById('youtubeTime');
+    const shorts = document.getElementById('youtubeShorts');
+    let prefs = null;
+    let revision = 0;
+    let midnightTimer = null;
+
+    refreshYouTube = async function (ledger) {
+      if (!prefs) return;
+      const current = ++revision;
+      clearTimeout(midnightTimer);
+      section.hidden = false;
+      if (!state.enabled && !state.once) {
+        time.textContent = 'Enable VideoTune on this site to use limits.';
+        shorts.textContent = '';
+        return;
+      }
+      shorts.textContent = prefs.blockShorts ? 'Shorts blocked' : 'Shorts allowed';
+      if (!prefs.dailyMinutes) {
+        time.textContent = 'No daily watch limit';
+        return;
+      }
+      const snapshot = ledger && ledger.dayStartMs <= Date.now() && Date.now() < ledger.nextResetMs
+        ? ledger
+        : await sendMessage({ type: 'VTX_YT_USAGE' });
+      if (current !== revision) return;
+      if (!snapshot || !Number.isFinite(snapshot.usedMs)) {
+        time.textContent = 'Watch time unavailable';
+        return;
+      }
+      const left = Math.ceil(prefs.dailyMinutes - snapshot.usedMs / 60000);
+      time.textContent = left <= 0 ? 'Daily limit reached' : 'About ' + left + ' min left today';
+      if (snapshot.nextResetMs > Date.now()) {
+        midnightTimer = setTimeout(refreshYouTube, snapshot.nextResetMs - Date.now());
+      }
+    };
+    function update(next) {
+      prefs = next;
+      refreshYouTube();
+    }
+    api.onChange(update);
+    api.read().then(function (initial) {
+      if (!prefs) update(initial);
+    }, function () {
+      if (prefs) return;
+      section.hidden = false;
+      time.textContent = 'YouTube limits unavailable';
+    });
+    chrome.storage.local.onChanged.addListener(function (changes) {
+      if (changes.youtubeUsage && prefs && prefs.dailyMinutes) refreshYouTube(changes.youtubeUsage.newValue);
+    });
+  }
 
   function renderKeys(keybinds) {
     els.keys.textContent = '';
@@ -443,6 +507,7 @@
       }
       els.host.textContent = state.hostname;
       els.host.title = state.hostname;
+      wireYouTubeLimits();
       render();
       loadSites().then(render);
       refresh();

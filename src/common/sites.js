@@ -3,11 +3,8 @@
 
   const VTX = (globalThis.VTX = globalThis.VTX || {});
 
-  /**
-   * Content scripts, in dependency order. Every injection path (dynamic
-   * registration and one-off executeScript) uses this exact list.
-   */
-  const CONTENT_FILES = [
+  // Both dynamic registrations and one-off injections use the same load order.
+  const playerFiles = [
     'src/common/constants.js',
     'src/common/settings.js',
     'src/common/sites.js',
@@ -16,9 +13,18 @@
     'src/content/transform.js',
     'src/content/auto-align.js',
     'src/content/cursor-hide.js',
-    'src/content/keybinds.js',
-    'src/content/main.js'
+    'src/content/keybinds.js'
   ];
+  const CONTENT_FILES = playerFiles.concat('src/content/main.js');
+  const youtubeFiles = playerFiles.concat(
+    'src/common/youtube-prefs.js',
+    'src/content/youtube-limits.js',
+    'src/content/main.js'
+  );
+
+  function contentFilesForHost(hostname) {
+    return VTX.youtubePrefs.isYouTubeHost(hostname) ? youtubeFiles : CONTENT_FILES;
+  }
 
   const BUILT_IN_PATTERNS = ['*://*.youtube.com/*', '*://*.nebula.tv/*'];
 
@@ -152,6 +158,7 @@
 
   VTX.sites = {
     CONTENT_FILES: CONTENT_FILES,
+    contentFilesForHost: contentFilesForHost,
     derivePattern: derivePattern,
     isAllowedPattern: isAllowedPattern,
     BUILT_IN_PATTERNS: BUILT_IN_PATTERNS,

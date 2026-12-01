@@ -160,6 +160,7 @@
     } catch (e) {
       /* ignore */
     }
+    if (VTX.youtubeLimits) VTX.youtubeLimits.init();
     /* Last: init() ends in a scan that emits the current video to everything
      * subscribed above, so the subscribers have to be started by then. */
     try {
@@ -188,6 +189,7 @@
     } catch (e) {
       /* ignore */
     }
+    tearDown(VTX.youtubeLimits);
     tearDown(VTX.transform);
     tearDown(VTX.videoFinder);
     tearDown(VTX.keybinds);
@@ -197,9 +199,10 @@
 
   /* Registered once, outside start/stop, so they survive a teardown. */
   try {
-    chrome.runtime.onMessage.addListener(function (msg) {
+    chrome.runtime.onMessage.addListener(function (msg, sender, respond) {
       if (msg && msg.type === 'VTX_TEARDOWN' &&
           VTX.sites && VTX.sites.matchesUrl(msg.pattern, location.href)) stop();
+      if (msg && msg.type === 'VTX_CONTENT_STATUS') respond({ running: running });
     });
   } catch (e) {
     /* ignore */

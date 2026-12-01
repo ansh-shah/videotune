@@ -28,7 +28,7 @@ for (const file of sources.filter(file => file.endsWith('.html'))) {
   const html = readFileSync(file, 'utf8');
   for (const match of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
     assert.ok(!/^https?:/.test(match[1]), 'UI resources must be bundled.');
-    assert.ok(statSync(resolve(dirname(file), match[1])).isFile(), `Missing ${match[1]}`);
+    assert.ok(statSync(resolve(dirname(file), match[1].split("#")[0])).isFile(), `Missing ${match[1]}`);
   }
 }
 for (const file of sources) {

@@ -153,8 +153,7 @@
     if (typeof cb !== 'function') return;
     const host = typeof hostname === 'string' && hostname ? hostname : null;
     try {
-      chrome.storage.onChanged.addListener(function (changes, area) {
-        if (area !== 'sync') return;
+      chrome.storage.sync.onChanged.addListener(function (changes) {
         if (!isObj(changes)) return;
         const globalChanged = changes.global !== undefined;
         const domainsChanged = changes.domains !== undefined;

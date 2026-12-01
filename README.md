@@ -50,6 +50,16 @@ The popup controls **Auto align to top** and **Hide cursor when idle** for the c
 
 **Options** sets the defaults used on other enabled hosts: cursor hiding, auto-align, idle delay, zoom step, and movement step. It also lists enabled sites, saved displays, keyboard bindings, and per-host feature overrides. Changes save as you make them. Auto-align starts off; idle cursor hiding starts on.
 
+## YouTube limits
+
+Open **Options** and find **YouTube limits**. You can turn either control on independently.
+
+- Turn on **Limit daily watch time** and choose how many minutes you want. Regular videos, live streams and Shorts count while they play in a visible YouTube tab. Paused videos, background tabs, feed previews and embedded players use none of your allowance. Two visible windows playing at once count the same minutes only once. When time runs out, playback pauses until local midnight. Choose **Stay on this page** to keep reading the comments.
+- Turn on **Block the Shorts feed** to stop playback when you open the feed or follow a direct Shorts link. Regular videos remain available.
+
+The popup on YouTube shows your remaining allowance. Your settings sync through Chrome, but each browser profile keeps its own total. VideoTune stores playback intervals for the daily count without collecting video titles or URLs.
+
+
 ## Displays and the Mac notch
 
 VideoTune saves each display's size, pixel ratio, and measured top inset locally. Auto-align uses that geometry for fullscreen YouTube watch and embed pages, with a 16:9 assumption when the reported frame is close to that ratio. Shorts and clearly different aspect ratios use the reported size.

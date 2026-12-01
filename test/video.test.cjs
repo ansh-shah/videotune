@@ -82,8 +82,15 @@ test('video selection uses visible area and a playing video wins an area tie', (
   const cropped = candidate({ left: -900, top: 0, right: 100, bottom: 600 });
   const paused = candidate({ left: 100, top: 100, right: 700, bottom: 500 }, true);
   const playing = candidate({ left: 100, top: 100, right: 700, bottom: 500 });
-  const ctx = context({ window: { innerWidth: 1000, innerHeight: 600 }, document: { querySelectorAll: () => [cropped, paused, playing] } });
+  class Observer { observe() {} unobserve() {} disconnect() {} }
+  const listen = { addEventListener() {}, removeEventListener() {} };
+  const ctx = context({
+    window: { innerWidth: 1000, innerHeight: 600, ...listen },
+    document: { hidden: false, querySelectorAll: () => [cropped, paused, playing], ...listen },
+    MutationObserver: Observer, ResizeObserver: Observer, IntersectionObserver: Observer
+  });
   load(ctx, 'src/content/video-finder.js');
+  ctx.VTX.videoFinder.init();
   assert.equal(ctx.VTX.videoFinder.getActiveVideo(), playing);
 });
 test('teardown messages stop only matching frames and settings cannot restart a stopped page', async () => {
