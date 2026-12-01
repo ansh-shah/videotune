@@ -113,7 +113,7 @@ npm run package
 
 The package command writes `release/videotune-2.0.0.zip`. It contains the loadable extension, license and user documentation. Tests and development tools stay in the source repository. The ZIP uses fixed file dates and permissions so repeated packaging of the same files produces the same archive.
 
-The automated checks cover syntax, manifest and UI resource paths, permission scope, registration and revocation, teardown, display geometry, video selection, restoration of player styles, and the watch limits. Live browser testing is separate from those checks.
+The automated checks cover syntax, manifest and UI resource paths, permission scope, registration and revocation, teardown, display geometry, video selection, restoration of player styles, and the watch limits.
 
 ## License
 
