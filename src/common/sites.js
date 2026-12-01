@@ -17,19 +17,22 @@
   ];
   const CONTENT_FILES = playerFiles.concat('src/content/main.js');
   const youtubeFiles = playerFiles.concat(
-    'src/common/youtube-prefs.js',
+    'src/common/limits.js',
+    'src/content/limit-overlay.js',
     'src/content/youtube-limits.js',
     'src/content/main.js'
   );
 
   function contentFilesForHost(hostname) {
-    return VTX.youtubePrefs.isYouTubeHost(hostname) ? youtubeFiles : CONTENT_FILES;
+    return VTX.limits.isYouTubeHost(hostname) ? youtubeFiles : CONTENT_FILES;
   }
 
   const BUILT_IN_PATTERNS = ['*://*.youtube.com/*', '*://*.nebula.tv/*'];
 
   /** Optional grants cover the exact hostname shown in the popup. */
   function derivePattern(url) {
+    const builtIn = BUILT_IN_PATTERNS.find(function (pattern) { return matchesUrl(pattern, url); });
+    if (builtIn) return builtIn;
     try {
       const parsed = new URL(url);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
@@ -50,6 +53,13 @@
     } catch (e) {
       return false;
     }
+  }
+
+  /* 1.3 and earlier local builds could enable a whole domain. Those grants keep
+   * working until the user turns the site off; new ones cover one hostname. */
+  function isSavedDomain(pattern, record) {
+    return !!record && record.scope === 'domain' &&
+      /^\*:\/\/\*\.(?:[a-z0-9-]+\.)+[a-z0-9-]+\/\*$/.test(String(pattern));
   }
 
   /**
@@ -161,6 +171,7 @@
     contentFilesForHost: contentFilesForHost,
     derivePattern: derivePattern,
     isAllowedPattern: isAllowedPattern,
+    isSavedDomain: isSavedDomain,
     BUILT_IN_PATTERNS: BUILT_IN_PATTERNS,
     scriptIdFor: scriptIdFor,
     hostOf: hostOf,

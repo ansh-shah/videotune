@@ -43,12 +43,12 @@
 
   function zoomHud() {
     const s = activeState();
-    if (s) hud('zoom ' + s.scale.toFixed(2) + '×');
+    if (s) hud('Zoom ' + Math.round(s.scale * 100) + '%');
   }
 
   function axisHud(axis) {
     const s = activeState();
-    if (s) hud(axis + ' ' + fmt(axis === 'x' ? s.x : s.y) + 'px');
+    if (s) hud((axis === 'x' ? 'Across ' : 'Down ') + fmt(axis === 'x' ? s.x : s.y) + ' px');
   }
 
   const actions = {
@@ -78,7 +78,7 @@
     },
     reset: function () {
       VTX.transform.reset();
-      hud('reset');
+      hud('Framing reset');
     },
     toggleAutoAlign: function () {
       Promise.resolve()
@@ -86,7 +86,7 @@
           return VTX.autoAlign.toggle();
         })
         .then(function (on) {
-          hud('auto-align ' + (on ? 'on' : 'off'));
+          hud('Auto-align ' + (on ? 'on' : 'off'));
         })
         .catch(function () {
           /* ignore */
@@ -197,12 +197,42 @@
     tearDown(VTX.autoAlign);
   }
 
+  /** What the popup's framing pad needs to draw the current picture. */
+  function frameInfo() {
+    if (!running) return null;
+    const v = VTX.videoFinder.getActiveVideo();
+    if (!v) return null;
+    const s = VTX.transform.getState(v);
+    const box = v.parentElement ? v.parentElement.getBoundingClientRect() : null;
+    const width = v.offsetWidth;
+    const height = v.offsetHeight;
+    if (!width || !height) return null;
+    return {
+      scale: s.scale, x: s.x, y: s.y, baseY: s.baseY,
+      width: width, height: height,
+      stageWidth: box && box.width ? Math.max(box.width, width) : width,
+      stageHeight: box && box.height ? Math.max(box.height, height) : height,
+      area: width * height
+    };
+  }
+
+  function onFrameMessage(msg, respond) {
+    try {
+      if (msg.reset) VTX.transform.reset();
+      else if (msg.view) VTX.transform.setView(msg.view);
+      respond(frameInfo());
+    } catch (e) {
+      respond(null);
+    }
+  }
+
   /* Registered once, outside start/stop, so they survive a teardown. */
   try {
     chrome.runtime.onMessage.addListener(function (msg, sender, respond) {
       if (msg && msg.type === 'VTX_TEARDOWN' &&
           VTX.sites && VTX.sites.matchesUrl(msg.pattern, location.href)) stop();
       if (msg && msg.type === 'VTX_CONTENT_STATUS') respond({ running: running });
+      if (msg && msg.type === 'VTX_FRAME' && running) onFrameMessage(msg, respond);
     });
   } catch (e) {
     /* ignore */
@@ -214,7 +244,7 @@
     /* ignore */
   }
 
-  VTX.main = { start: start, stop: stop };
+  VTX.main = { start: start, stop: stop, frameInfo: frameInfo };
 
   start();
 })();

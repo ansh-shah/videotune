@@ -220,6 +220,23 @@
     emitUserChange();
   }
 
+  /** Absolute framing, used by the popup's drag pad. */
+  function setView(view) {
+    const v = activeVideo();
+    if (!v || !view) return null;
+    const s = getState(v);
+    const limit = 4 * Math.max(window.innerWidth, window.innerHeight);
+    const bound = function (n, fallback) {
+      return typeof n === 'number' && isFinite(n) ? Math.max(-limit, Math.min(limit, Math.round(n))) : fallback;
+    };
+    if (typeof view.scale === 'number') s.scale = snap(clampScale(view.scale));
+    s.x = bound(view.x, s.x);
+    s.y = bound(view.y, s.y);
+    apply(v);
+    emitUserChange();
+    return s;
+  }
+
   function setBaseY(video, px) {
     if (!video) return;
     const s = getState(video);
@@ -238,15 +255,17 @@
       hudEl = document.createElement('div');
       hudEl.style.cssText = [
         'position:fixed',
-        'top:16px',
-        'left:16px',
+        'top:18px',
+        'left:18px',
         'z-index:2147483647',
         'pointer-events:none',
-        'background:rgba(20,20,28,0.85)',
-        'color:#f2f2f7',
+        'background:rgba(13,32,36,0.88)',
+        'color:#eff6f1',
         'font:600 13px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
-        'padding:6px 10px',
+        'padding:9px 14px',
         'border-radius:999px',
+        'border:1px solid rgba(90,209,214,0.4)',
+        'font-variant-numeric:tabular-nums',
         'opacity:0',
         'transition:opacity 200ms ease',
         'margin:0',
@@ -340,6 +359,7 @@
     moveLeft: moveLeft,
     moveRight: moveRight,
     reset: reset,
+    setView: setView,
     setBaseY: setBaseY,
     getState: getState,
     onUserChange: onUserChange,

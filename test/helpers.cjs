@@ -26,11 +26,12 @@ function background(options = {}) {
       contains({ origins }, cb) { cb(origins.every(origin => permissions.has(origin))); },
       remove({ origins }, cb) { calls.push('remove-permission'); for (const origin of origins) permissions.delete(origin); cb(true); }
     },
-    storage: { local: {
+    storage: { sync: { async get() { return structuredClone(data); } }, local: {
       get(keys, cb) { setImmediate(() => cb(structuredClone(data))); },
       set(values, cb) { setImmediate(() => { Object.assign(data, structuredClone(values)); cb(); }); }
     } },
     scripting: {
+      async updateContentScripts(scripts) { for (const script of scripts) Object.assign(registered.get(script.id), script); },
       async getRegisteredContentScripts() { return [...registered.values()]; },
       async registerContentScripts(scripts) {
         if (options.failRegistration) throw new Error('Registration unavailable');

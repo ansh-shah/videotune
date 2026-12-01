@@ -4,7 +4,7 @@
  * YouTube tabs report watch time here when the daily limit is enabled.
  */
 
-importScripts('../common/youtube-prefs.js', '../common/sites.js', 'youtube-usage.js');
+importScripts('../common/limits.js', '../common/sites.js', 'youtube-usage.js');
 
 (function () {
   'use strict';
@@ -113,7 +113,7 @@ importScripts('../common/youtube-prefs.js', '../common/sites.js', 'youtube-usage
 
   async function registerOne(pattern, rec) {
     if (!pattern || !rec) return false;
-    if (S.isBroadPattern(pattern)) return false;
+    if (S.isBroadPattern(pattern) && !S.isSavedDomain(pattern, rec)) return false;
 
     const granted = await hasPermission(pattern);
     if (!granted) return false;
@@ -186,7 +186,7 @@ importScripts('../common/youtube-prefs.js', '../common/sites.js', 'youtube-usage
     let changed = false;
     for (const pattern in sites) {
       const rec = sites[pattern];
-      if (!rec || !rec.id || !S.isAllowedPattern(pattern)) {
+      if (!rec || !rec.id || !(S.isAllowedPattern(pattern) || S.isSavedDomain(pattern, rec))) {
         delete sites[pattern];
         changed = true;
         continue;
@@ -252,6 +252,18 @@ importScripts('../common/youtube-prefs.js', '../common/sites.js', 'youtube-usage
     return { ok: true, registered: registered, site: rec };
   }
 
+  /** With limits locked, YouTube stays on until the lock comes off. */
+  async function lockedOn(pattern) {
+    const L = globalThis.VTX.limits;
+    if (!S.matchesUrl(pattern, 'https://www.youtube.com/')) return false;
+    try {
+      const settings = await L.read();
+      return settings.lock && L.restricts(settings);
+    } catch (e) {
+      return false;
+    }
+  }
+
   /**
    * Order matters here. The teardown message must go out before the permission
    * is dropped: once the origin permission is gone, tab.url comes back redacted
@@ -260,7 +272,6 @@ importScripts('../common/youtube-prefs.js', '../common/sites.js', 'youtube-usage
   async function disableSite(opts) {
     const pattern = opts && opts.pattern;
     if (!pattern) return { ok: false, reason: 'bad-pattern' };
-    if (isSeed(pattern)) return { ok: false, reason: 'built-in-site' };
 
     const sites = await S.getSites();
     const rec = sites[pattern];
@@ -275,7 +286,8 @@ importScripts('../common/youtube-prefs.js', '../common/sites.js', 'youtube-usage
       await S.setSites(sites);
     }
 
-    if (!rec || !rec.required) await removePermission(pattern);
+    // The manifest grants built-in sites; only their registration can be dropped.
+    if (!isSeed(pattern)) await removePermission(pattern);
 
     return { ok: true };
   }
@@ -373,7 +385,10 @@ importScripts('../common/youtube-prefs.js', '../common/sites.js', 'youtube-usage
     }
 
     if (msg.type === 'VTX_DISABLE_SITE') {
-      enqueue(function () { return disableSite({ pattern: msg.pattern }); }).then(sendResponse, function () {
+      enqueue(async function () {
+        if (await lockedOn(msg.pattern)) return { ok: false, reason: 'locked' };
+        return disableSite({ pattern: msg.pattern });
+      }).then(sendResponse, function () {
         sendResponse({ ok: false });
       });
       return true;

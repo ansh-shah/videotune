@@ -6,14 +6,14 @@ const vm = require('node:vm');
 
 process.env.TZ = 'America/Chicago';
 const source = readFileSync(join(__dirname, '../src/background/youtube-usage.js'), 'utf8');
-const prefs = readFileSync(join(__dirname, '../src/common/youtube-prefs.js'), 'utf8');
+const prefs = readFileSync(join(__dirname, '../src/common/limits.js'), 'utf8');
 const desktop = { frameId: 0, tab: { id: 1 }, url: 'https://www.youtube.com/watch?v=a' };
 const mobile = { frameId: 0, tab: { id: 2 }, url: 'https://m.youtube.com/watch?v=b' };
 
 function browser(now) {
   let listener;
   const state = {
-    now, writes: 0, storage: {},
+    now, writes: 0, storage: {}, sync: {},
     async send(message = {}, sender = desktop) {
       return new Promise(resolve => {
         const handled = listener({ type: 'VTX_YT_USAGE', ...message }, sender, resolve);
@@ -26,7 +26,7 @@ function browser(now) {
         Date: class extends Date { static now() { return state.now; } },
         chrome: {
           runtime: { onMessage: { addListener(fn) { listener = fn; } } },
-          storage: { local: {
+          storage: { sync: { async get() { return structuredClone(state.sync); } }, local: {
             async get() { return structuredClone(state.storage); },
             async set(items) {
               if (state.storageFailure) throw Error('storage unavailable');
@@ -148,4 +148,95 @@ test('a fragmented day keeps its total when older intervals are compacted', asyn
   assert.equal((await client.send({ startMs: midnight, endMs: midnight + 1 })).usedMs, 4097);
   // A report received out of order can still fill a gap in the retained ranges.
   assert.equal((await client.send({ startMs: midnight + 8190, endMs: midnight + 8200 })).usedMs, 4106);
+});
+
+const MIN = 60_000;
+const withSettings = (client, now) => { client.sync.youtubeLimits = { v: 2, now, next: null, nextFrom: 0 }; };
+
+test('an extension gives its full minutes past an overshot limit and stops at the allowance', async () => {
+  const now = Date.parse('2026-07-06T12:00:00-05:00');
+  const client = browser(now);
+  withSettings(client, { daily: true, minutes: Array(7).fill(10), extensions: 2, extensionMinutes: 5 });
+  // Nothing is blocked yet, so there is nothing to extend.
+  assert.equal((await client.send({ type: 'VTX_YT_EXTEND' })).ok, false);
+  await client.send({ startMs: now - 12 * MIN, endMs: now });
+  const first = await client.send({ type: 'VTX_YT_EXTEND' });
+  assert.equal(first.ok, true);
+  // 12 watched + 5 more = 17 allowed, against a 10 minute limit.
+  assert.equal(first.bonusMs, 7 * MIN);
+  assert.equal(first.extensions, 1);
+  // A second request before the five minutes run out spends nothing.
+  assert.equal((await client.send({ type: 'VTX_YT_EXTEND' })).ok, false);
+  client.now += 5 * MIN;
+  await client.send({ startMs: now, endMs: now + 5 * MIN });
+  assert.equal((await client.send({ type: 'VTX_YT_EXTEND' })).extensions, 2);
+  client.now += 5 * MIN;
+  await client.send({ startMs: now + 5 * MIN, endMs: now + 10 * MIN });
+  const spent = await client.send({ type: 'VTX_YT_EXTEND' });
+  assert.equal(spent.ok, false);
+  assert.equal(spent.extensions, 2);
+  assert.equal((await client.send({ type: 'VTX_YT_EXTEND' }, { url: 'https://example.com/', frameId: 0, tab: { id: 1 } })).ok, false);
+});
+
+test('Shorts time counts toward both totals', async () => {
+  const now = Date.parse('2026-07-06T12:00:00-05:00');
+  const client = browser(now);
+  withSettings(client, { shorts: 'limit', shortsMinutes: 2, extensions: 1, extensionMinutes: 5 });
+  await client.send({ startMs: now - 10 * MIN, endMs: now - 5 * MIN });
+  const day = await client.send({ startMs: now - 3 * MIN, endMs: now, shorts: true });
+  assert.equal(day.usedMs, 8 * MIN);
+  assert.equal(day.shorts.usedMs, 3 * MIN);
+  const extended = await client.send({ type: 'VTX_YT_EXTEND', shorts: true });
+  assert.equal(extended.shortsBonusMs, 6 * MIN);
+  assert.equal(extended.bonusMs, 0);
+});
+
+test('a bedtime extension survives midnight and then lapses', async () => {
+  const now = Date.parse('2026-07-06T23:58:00-05:00');
+  const client = browser(now);
+  withSettings(client, { bedtime: true, bedStart: 23 * 60, bedEnd: 7 * 60, extensions: 1, extensionMinutes: 5 });
+  await client.send({ startMs: now - MIN, endMs: now });
+  assert.equal((await client.send({ type: 'VTX_YT_EXTEND' })).passUntil, now + 5 * MIN);
+  client.now += 3 * MIN;
+  assert.equal((await client.send()).passUntil, now + 5 * MIN);
+});
+
+test('finishing a video is offered once a day and only when enabled', async () => {
+  const now = Date.parse('2026-07-06T12:00:00-05:00');
+  const client = browser(now);
+  assert.equal((await client.send({ type: 'VTX_YT_FINISH' })).ok, false);
+  withSettings(client, { daily: true, finishMinutes: 10 });
+  assert.equal((await client.send({ type: 'VTX_YT_FINISH' })).ok, true);
+  assert.equal((await client.send({ type: 'VTX_YT_FINISH' })).ok, false);
+});
+
+test('yesterday moves to history with its limit, and an unwatched day leaves no entry', async () => {
+  const now = Date.parse('2026-07-06T12:00:00-05:00');
+  const client = browser(now);
+  // 2026-07-06 is a Monday.
+  withSettings(client, { daily: true, minutes: [1, 45, 1, 1, 1, 1, 1] });
+  await client.send({ startMs: now - 30 * MIN, endMs: now });
+  await client.send({ startMs: now - 60 * MIN, endMs: now - 50 * MIN, shorts: true });
+  client.now = Date.parse('2026-07-07T09:00:00-05:00');
+  assert.equal((await client.send()).usedMs, 0);
+  assert.deepEqual(client.storage.youtubeHistory, {
+    '2026-07-06': { usedMs: 40 * MIN, shortsMs: 10 * MIN, limit: 45, extensions: 0 }
+  });
+  client.now = Date.parse('2026-07-08T09:00:00-05:00');
+  await client.send();
+  assert.deepEqual(Object.keys(client.storage.youtubeHistory), ['2026-07-06']);
+});
+
+test('a ledger saved by 1.3 keeps counting after the upgrade', async () => {
+  const now = Date.parse('2026-07-06T12:00:00-05:00');
+  const client = browser(now);
+  const dayStartMs = Date.parse('2026-07-06T00:00:00-05:00');
+  client.storage.youtubeUsage = {
+    dayStartMs, nextResetMs: dayStartMs + 24 * 60 * MIN, usedMs: 5 * MIN, compactedThroughMs: dayStartMs,
+    intervals: [[now - 20 * MIN, now - 15 * MIN]]
+  };
+  const day = await client.send({ startMs: now - MIN, endMs: now, shorts: true });
+  assert.equal(day.usedMs, 6 * MIN);
+  assert.equal(day.shorts.usedMs, MIN);
+  assert.equal(day.extensions, 0);
 });

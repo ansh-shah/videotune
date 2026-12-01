@@ -44,13 +44,40 @@ test('broad optional patterns are rejected even with a grant', async () => {
   assert.equal((await app.send({ type: 'VTX_ENABLE_SITE', pattern })).ok, false);
   assert.equal(app.registered.size, 0);
 });
-test('built-in sites cannot be removed through internal messages', async () => {
+test('a built-in site can be turned off and on again without touching its permission', async () => {
   const pattern = '*://*.youtube.com/*';
   const app = background({ permissions: [pattern] });
-  await app.send({ type: 'VTX_ENABLE_SITE', pattern });
-  assert.equal((await app.send({ type: 'VTX_DISABLE_SITE', pattern })).reason, 'built-in-site');
-  assert.equal(app.registered.size, 1);
+  app.chrome.runtime.onInstalled.emit({ reason: 'install' });
+  assert.equal((await app.send({ type: 'VTX_DISABLE_SITE', pattern })).ok, true);
+  assert.equal(app.registered.size, 0);
   assert.ok(app.permissions.has(pattern));
+  app.chrome.runtime.onInstalled.emit({ reason: 'update' });
+  assert.equal((await app.send({ type: 'VTX_LIST_SITES' })).sites[pattern], undefined);
+  assert.equal((await app.send({ type: 'VTX_ENABLE_SITE', pattern })).ok, true);
+  assert.equal(app.registered.size, 1);
+  assert.equal(app.ctx.VTX.sites.derivePattern('https://www.youtube.com/watch?v=1'), pattern);
+});
+test('locked limits keep YouTube on but leave other sites alone', async () => {
+  const youtube = '*://*.youtube.com/*', nebula = '*://*.nebula.tv/*';
+  const app = background({ permissions: [youtube, nebula] });
+  for (const pattern of [youtube, nebula]) await app.send({ type: 'VTX_ENABLE_SITE', pattern });
+  app.data.youtubeLimits = { v: 2, now: { lock: true, daily: true }, next: null, nextFrom: 0 };
+  assert.equal((await app.send({ type: 'VTX_DISABLE_SITE', pattern: youtube })).reason, 'locked');
+  assert.equal((await app.send({ type: 'VTX_DISABLE_SITE', pattern: nebula })).ok, true);
+  assert.equal(app.registered.size, 1);
+});
+test('a whole-domain site saved by an earlier build survives the upgrade, and TLD wildcards do not', async () => {
+  const saved = '*://*.example.com/*', tld = '*://*.com/*';
+  const app = background({ permissions: [saved, tld] });
+  app.data.seeded = true;
+  app.data.sites = {
+    [saved]: { id: 'vtx-a', host: 'example.com', scope: 'domain' },
+    [tld]: { id: 'vtx-b', host: 'com', scope: 'domain' }
+  };
+  app.chrome.runtime.onInstalled.emit({ reason: 'update' });
+  const listed = await app.send({ type: 'VTX_LIST_SITES' });
+  assert.deepEqual(Object.keys(listed.sites), [saved]);
+  assert.deepEqual([...app.registered.keys()], ['vtx-a']);
 });
 test('revoking permission removes its site and registration', async () => {
   const pattern = '*://video.example.com/*';

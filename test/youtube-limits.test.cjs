@@ -12,8 +12,9 @@ const noon = new Date(2026, 10, 24, 12).getTime();
 // to the real worker with callback ordering matching storage changes before
 // a sendMessage reply. Tests assert independently specified watch durations.
 function page(pathname, initialPrefs, start = noon) {
+  initialPrefs = { warnMinutes: 0, timer: 'off', extensionWait: 0, ...initialPrefs };
   let now = start;
-  let prefs = initialPrefs;
+  let record = { v: 2, now: initialPrefs, next: null, nextFrom: 0 };
   let prefListener;
   let worker;
   let videoListener;
@@ -33,7 +34,11 @@ function page(pathname, initialPrefs, start = noon) {
   }
   class Element extends Target {
     constructor(tag) { super(); this.tagName = tag.toUpperCase(); this.children = []; }
+    style = {};
     append(...children) { for (const child of children) { child.isConnected = true; this.children.push(child); } }
+    get textContent() { return this.text || ''; }
+    set textContent(value) { this.text = value; this.children = []; }
+    focus() {}
     remove() { this.isConnected = false; }
     attachShadow() { return this.shadow = new Element('shadow'); }
     setAttribute() {}
@@ -47,10 +52,13 @@ function page(pathname, initialPrefs, start = noon) {
   const video = new Element('video');
   Object.assign(video, { currentTime: 0, readyState: 4, playbackRate: 1, paused: true, isConnected: true });
   video.pause = () => { video.paused = true; };
+  video.play = () => { video.paused = false; document.emit('play', video); document.emit('playing', video); };
   document.querySelectorAll = () => [video];
   const window = new Target();
   window.top = window;
   window.navigation = new Target();
+  const player = new Element('div');
+  video.parentElement = player;
   const VTX = {
     videoFinder: {
       getActiveVideo: () => framingSelectsVideo ? video : null,
@@ -66,6 +74,7 @@ function page(pathname, initialPrefs, start = noon) {
       }
     },
     storage: {
+      sync: { get: async () => ({ youtubeLimits: structuredClone(record) }) },
       local: {
         onChanged: { addListener: fn => changes.add(fn), removeListener: fn => changes.delete(fn) },
         get: async () => ({ youtubeUsage: structuredClone(saved) }),
@@ -79,24 +88,45 @@ function page(pathname, initialPrefs, start = noon) {
   const ctx = vm.createContext({ window, document, location, VTX, chrome, Date: Clock, URL, AbortController,
     CSSStyleSheet: class { replaceSync() {} }, MutationObserver: class { observe() {} disconnect() {} },
     performance: { now: () => now - start },
+    URLSearchParams, setInterval: () => 0, clearInterval() {},
     setTimeout(fn, ms) { const id = Symbol(); timers.set(id, { fn, due: now + ms }); return id; },
     clearTimeout(id) { timers.delete(id); }
   });
-  vm.runInContext(source('src/common/youtube-prefs.js'), ctx);
-  Object.assign(VTX.youtubePrefs, {
-    read: async () => prefs,
+  vm.runInContext(source('src/common/limits.js'), ctx);
+  Object.assign(VTX.limits, {
     onChange(fn) { prefListener = fn; return () => { prefListener = null; }; }
   });
   vm.runInContext(source('src/background/youtube-usage.js'), ctx);
+  vm.runInContext(source('src/content/limit-overlay.js'), ctx);
   vm.runInContext(source('src/content/youtube-limits.js'), ctx);
   VTX.youtubeLimits.init();
   function elapse(ms) { now += ms; if (!video.paused && video.readyState >= 3) video.currentTime += ms / 1000; }
   return {
     document, video, timers, messages,
     get used() { return saved?.usedMs || 0; },
-    get notice() { return document.documentElement.children.find(e => e.isConnected)?.shadow.children[0]; },
+    get notice() {
+      const body = document.documentElement.children.find(e => e.isConnected)?.shadow.children[0].children[1];
+      if (!body) return undefined;
+      const [title, detail, meter, actions] = body.children;
+      return { title: title.textContent, detail: detail.textContent, meter: meter.hidden ? '' : meter.children[1].textContent,
+        actions: actions.children, labels: actions.children.map(a => a.textContent) };
+    },
+    press(label) {
+      const action = this.notice.actions.find(a => a.textContent.startsWith(label));
+      assert.ok(action, label + ' not in ' + this.notice.labels);
+      action.emit('click');
+    },
+    get toast() {
+      const t = player.children.find(e => e.isConnected)?.shadow.children[0].children[1];
+      return t && !t.hidden ? t.textContent : undefined;
+    },
+    get pill() {
+      const t = player.children.find(e => e.isConnected)?.shadow.children[0].children[0];
+      return t && !t.hidden ? t.textContent : undefined;
+    },
     get timerDelay() { return [...timers.values()][0]?.due - now; },
-    settings(next) { prefs = next; prefListener(next); },
+    settings(next) { record = { v: 2, now: { ...initialPrefs, ...next }, next: null, nextFrom: 0 }; prefListener(record); },
+    schedule(next, nextFrom) { record = { ...record, next: { ...initialPrefs, ...next }, nextFrom }; prefListener(record); },
     navigate(path) { location.pathname = path; window.navigation.emit('currententrychange'); },
     visible(value) { document.hidden = !value; document.emit('visibilitychange'); },
     play() { video.paused = false; document.emit('play', video); document.emit('playing', video); },
@@ -119,8 +149,8 @@ function page(pathname, initialPrefs, start = noon) {
   };
 }
 
-const off = { dailyMinutes: 0, blockShorts: false };
-const daily = { ...off, dailyMinutes: 1 };
+const off = { daily: false, shorts: 'allow', extensions: 0 };
+const daily = { ...off, daily: true, minutes: Array(7).fill(1) };
 
 test('a playing watch-page video counts even when it is too small for framing', async () => {
   const p = page('/watch', off);
@@ -145,11 +175,11 @@ test('disabled controls and Shorts-only browsing make no usage requests', async 
   await settle();
   p.play(); p.elapse(120000);
   assert.equal(p.messages.length, 0); assert.equal(p.timers.size, 0);
-  p.settings({ ...off, blockShorts: true });
+  p.settings({ ...off, shorts: 'block' });
   assert.equal(p.video.paused, false);
   p.navigate('/shorts/abc');
   assert.equal(p.video.paused, true);
-  assert.equal(p.notice.children[2].href, '/feed/subscriptions');
+  assert.equal(p.notice.actions[0].href, '/feed/subscriptions');
   p.play(); assert.equal(p.video.paused, true);
   p.navigate('/feed/subscriptions'); assert.equal(p.notice, undefined);
   p.play(); assert.equal(p.video.paused, false);
@@ -167,15 +197,15 @@ test('a minute includes visible playback and excludes waits, pauses, hidden and 
   assert.equal(p.used, 20000); assert.equal(p.timerDelay, 40000);
   p.fireNext(); await settle();
   assert.equal(p.used, 60000); assert.equal(p.video.paused, true);
-  assert.equal(p.notice.children[0].textContent, 'Daily watch limit reached');
-  p.notice.children.find(child => child.textContent === 'Stay on this page').emit('click');
+  assert.equal(p.notice.title, 'That\'s your YouTube time for today');
+  p.press('I\'m done');
   p.videoChange();
   assert.equal(p.notice, undefined);
   assert.equal(p.video.paused, true);
   p.play();
   assert.equal(p.video.paused, true);
-  assert.equal(p.notice.children[0].textContent, 'Daily watch limit reached');
-  p.settings({ ...daily, dailyMinutes: 2 });
+  assert.equal(p.notice.title, 'That\'s your YouTube time for today');
+  p.settings({ ...daily, minutes: Array(7).fill(2) });
   assert.equal(p.notice, undefined); assert.equal(p.video.paused, true); assert.equal(p.timers.size, 0);
 });
 
@@ -203,4 +233,163 @@ test('crossing local midnight clears a reached limit without autoplay', async ()
   const messageCount = p.messages.length;
   p.videoChange(); p.media('pause'); p.navigate('/shorts/123');
   assert.equal(p.messages.length, messageCount);
+});
+
+test('an extension resumes the video for exactly its minutes, then the limit returns', async () => {
+  const p = page('/watch', { ...daily, extensions: 1, extensionMinutes: 5 });
+  await settle();
+  p.play(); p.fireNext(); await settle();
+  assert.equal(p.video.paused, true);
+  p.press('Watch 5 more min (1 left)'); await settle();
+  assert.equal(p.notice, undefined);
+  assert.equal(p.video.paused, false);
+  for (let i = 0; i < 5; i++) { p.fireNext(); await settle(); }
+  assert.equal(p.used, 6 * 60000);
+  assert.equal(p.video.paused, true);
+  assert.ok(!p.notice.labels.some(label => label.startsWith('Watch')));
+});
+
+test('an extension with a wait does nothing on the first press', async () => {
+  const p = page('/watch', { ...daily, extensions: 1, extensionMinutes: 5, extensionWait: 10 });
+  await settle();
+  p.play(); p.fireNext(); await settle();
+  p.press('Watch 5 more min'); await settle();
+  assert.equal(p.video.paused, true);
+  assert.ok(p.notice.labels.includes('Wait 10 s'));
+  assert.ok(!p.messages.some(m => m.type === 'VTX_YT_EXTEND'));
+});
+
+test('Shorts can have a smaller allowance while regular videos keep playing', async () => {
+  const p = page('/shorts/a', { ...off, shorts: 'limit', shortsMinutes: 1, extensions: 0 });
+  await settle();
+  p.play(); p.fireNext(); await settle();
+  assert.equal(p.video.paused, true);
+  assert.equal(p.notice.title, 'No more Shorts today');
+  p.navigate('/watch'); await settle();
+  assert.equal(p.notice, undefined);
+  p.play(); p.elapse(5 * 60000);
+  assert.equal(p.video.paused, false);
+  p.navigate('/shorts/b'); await settle();
+  assert.equal(p.video.paused, true);
+});
+
+test('time on a regular video never counts as Shorts after swiping between them', async () => {
+  const p = page('/watch', { ...off, shorts: 'limit', shortsMinutes: 1 });
+  await settle();
+  p.play(); p.elapse(50000); p.navigate('/shorts/a'); await settle();
+  p.elapse(20000); p.pause(); await settle();
+  const shorts = p.messages.filter(m => m.shorts).map(m => m.endMs - m.startMs);
+  assert.deepEqual(shorts, [20000]);
+  assert.equal(p.used, 70000);
+});
+
+test('bedtime pauses at its start, stays through midnight and lifts in the morning', async () => {
+  const start = new Date(2026, 10, 24, 22, 58).getTime();
+  const p = page('/watch', { ...off, bedtime: true, bedStart: 23 * 60, bedEnd: 7 * 60 }, start);
+  await settle();
+  p.play(); p.fireNext(); await settle();
+  assert.equal(p.video.paused, false);
+  p.fireNext(); await settle();
+  assert.equal(p.video.paused, true);
+  assert.equal(p.notice.title, 'Bedtime');
+  assert.equal(p.timerDelay, 60 * 60000);
+  p.fireNext(); await settle();
+  assert.equal(p.notice.title, 'Bedtime');
+  assert.equal(p.timerDelay, 7 * 60 * 60000);
+  p.fireNext(); await settle();
+  assert.equal(p.notice, undefined);
+  assert.equal(p.video.paused, true);
+});
+
+test('a break is due after continuous watching, and a five minute gap restarts it', async () => {
+  const p = page('/watch', { ...off, breakEvery: 2 });
+  await settle();
+  p.play(); p.fireNext(); await settle();
+  p.pause(); p.elapse(5 * 60000); await settle();
+  p.play(); p.fireNext(); await settle();
+  assert.equal(p.video.paused, false);
+  p.fireNext(); await settle();
+  assert.equal(p.video.paused, true);
+  assert.equal(p.notice.title, 'Time for a break');
+  p.press('Keep watching'); await settle();
+  assert.equal(p.video.paused, false);
+  p.fireNext(); await settle();
+  assert.equal(p.video.paused, false);
+  p.fireNext(); await settle();
+  assert.equal(p.notice.title, 'Time for a break');
+  p.press('Take a break');
+  assert.equal(p.notice, undefined);
+  p.elapse(60000); p.play();
+  assert.equal(p.video.paused, true);
+  p.press('Take a break'); p.elapse(5 * 60000); p.play();
+  assert.equal(p.video.paused, false);
+});
+
+test('the current video can finish once, and the next one is stopped', async () => {
+  const p = page('/watch', { ...daily, finishMinutes: 10 });
+  p.video.duration = 60 + 240;
+  await settle();
+  p.play(); p.fireNext(); await settle();
+  assert.equal(p.video.paused, true);
+  p.press('Finish this video (4 min)'); await settle();
+  assert.equal(p.video.paused, false);
+  for (let i = 0; i < 4; i++) { p.fireNext(); await settle(); }
+  assert.equal(p.video.paused, false);
+  p.video.paused = true; p.video.ended = true; p.media('ended'); await settle();
+  p.video.ended = false; p.video.currentTime = 0; p.play(); await settle();
+  assert.equal(p.video.paused, true);
+  assert.ok(!p.notice.labels.some(label => label.startsWith('Finish')));
+});
+
+test('autoplaying another video ends the finish allowance', async () => {
+  const p = page('/watch', { ...daily, finishMinutes: 10 });
+  p.video.duration = 300;
+  await settle();
+  p.play(); p.fireNext(); await settle();
+  p.press('Finish this video'); await settle();
+  p.navigate('/live/next');
+  assert.equal(p.video.paused, true);
+});
+
+test('warnings appear at the chosen mark and again at one minute', async () => {
+  const p = page('/watch', { ...off, daily: true, minutes: Array(7).fill(4), warnMinutes: 3 });
+  await settle();
+  p.play();
+  assert.equal(p.toast, undefined);
+  p.fireNext(); await settle();
+  assert.equal(p.toast, '3 minutes left');
+  // The first message clears itself after seven seconds.
+  p.fireNext(); await settle();
+  assert.equal(p.toast, undefined);
+  p.fireNext(); await settle();
+  p.fireNext(); await settle();
+  assert.equal(p.used, 180000);
+  assert.equal(p.toast, '1 minute left');
+});
+
+test('the countdown shows only near the end unless it is set to always', async () => {
+  const p = page('/watch', { ...off, daily: true, minutes: Array(7).fill(30), timer: 'ending' });
+  await settle();
+  p.play();
+  assert.equal(p.pill, undefined);
+  p.settings({ ...off, daily: true, minutes: Array(7).fill(30), timer: 'always' });
+  assert.equal(p.pill, '30 min left');
+  p.settings({ ...off, daily: true, minutes: Array(7).fill(9), timer: 'ending' });
+  assert.equal(p.pill, '9 min left');
+  p.settings({ ...off, timer: 'always', history: true });
+  assert.equal(p.pill, undefined);
+});
+
+test('a loosened limit waiting for midnight takes effect in an open tab', async () => {
+  const midnight = new Date(2026, 10, 25).getTime();
+  const p = page('/watch', { ...daily, lock: true }, midnight - 90000);
+  await settle();
+  p.schedule({ ...off }, midnight);
+  p.play(); p.fireNext(); await settle();
+  assert.equal(p.video.paused, true);
+  p.fireNext(); await settle();
+  assert.equal(p.notice, undefined);
+  p.play(); p.elapse(10 * 60000);
+  assert.equal(p.video.paused, false);
+  assert.equal(p.timers.size, 0);
 });
