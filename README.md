@@ -1,72 +1,87 @@
 # VideoTune
 
-VideoTune lets you move and zoom HTML video with the keyboard, align the picture to the top of its player, and hide an idle cursor. It is a Manifest V3 extension for Chrome 102 or newer.
+VideoTune lets you move and zoom web video, align the picture to the top of its player, hide an idle cursor, and limit your time on YouTube. It is a Manifest V3 extension for Chrome 123 or newer and other current Chromium browsers.
 
-On a notched Mac display, auto-align can place fullscreen video below the camera cutout. On other screens, it removes the empty space above the picture. You can adjust framing yourself at any time.
+![The VideoTune popup in dark and light themes](docs/popup.png)
+
+On a notched Mac display, auto-align can place full screen video below the camera cutout. On other screens, it removes the empty space above the picture. You can adjust framing yourself at any time.
 
 ## Install
 
-Download the source folder, or extract a packaged `videotune-1.2.0.zip`. You do not need Node.js to use the extension.
+Download the source folder, or extract a packaged `videotune-2.0.0.zip`. You do not need Node.js to use the extension.
 
 1. Open `chrome://extensions`.
 2. Turn on **Developer mode**.
 3. Click **Load unpacked** and choose the folder containing `manifest.json`.
-4. Open a YouTube or Nebula video and try `Alt` + an arrow key.
+4. Open a YouTube or Nebula video and click the VideoTune icon.
 
 Keep that folder on your computer. Chrome loads the extension from it. After replacing files with a newer version, click **Reload** on the extension and reload any video tabs.
 
 ## Choose where it runs
 
-YouTube and Nebula are built in. Chrome grants their host permissions at installation, and VideoTune registers its content scripts for those sites. Their entries stay in the enabled-sites list; the feature switches and shortcuts remain configurable.
+YouTube and Nebula are built in. Chrome grants their host permissions at installation, and VideoTune registers its content scripts for those sites. You can switch either one off in the popup or in settings. Chrome keeps the built-in permission, but VideoTune stops running there.
 
-For another site, open its page and use **Enable on this site** in the popup. Chrome asks for access to the exact hostname shown there. Enabling `video.example.com` does not enable `example.com` or a neighboring subdomain. HTTP and HTTPS pages on that hostname share the grant.
+For another site, open its page, open the popup and click **Turn on for this site**. Chrome asks for access to the exact hostname shown there. Enabling `video.example.com` does not enable `example.com` or a neighboring subdomain. HTTP and HTTPS pages on that hostname share the grant. Whole-domain sites saved by earlier local builds keep working until you turn them off.
 
-**Enable once** uses the temporary `activeTab` grant from your click on the extension. It applies to the current page without adding a saved site. Reload or navigate away to end that session. Browser restrictions still apply to embedded players.
+**Just this visit** uses the temporary `activeTab` grant from your click on the extension. It applies to the current page without adding a saved site. Reload or navigate away to end that session. Browser restrictions still apply to embedded players.
 
-Turn an optional site off in the popup, or remove it under **Options > Enabled sites**. VideoTune unregisters its scripts, tears down controls in matching open pages, and releases that site's permission. Feature preferences for the hostname remain until you remove them under **Per-site feature settings**.
+Turn an optional site off in the popup, or under **Sites** in settings. VideoTune unregisters its scripts, tears down controls in matching open pages, and releases that site's permission. Feature preferences for the hostname remain until you choose **Use defaults** for it.
 
 VideoTune never registers a content script for every website. The manifest declares optional HTTP and HTTPS access so that you can choose sites later. The [privacy details](PRIVACY.md) explain what it reads and saves.
 
-## Controls
+## Framing
+
+The popup has a pad that stands for your screen. Drag the picture to move the video, scroll to zoom, or use the buttons beside it. Double-click the pad to reset. The same controls work from the keyboard on the video page:
 
 | Action | Default shortcut |
 | --- | --- |
 | Move up / down / left / right | `Alt` + arrow key |
 | Zoom in | `Alt` + `=` |
 | Zoom out | `Alt` + `-` |
-| Reset manual pan and zoom | `Alt` + `0` |
+| Reset framing | `Alt` + `0` |
 | Toggle auto-align | `Alt` + `T` |
 | Hide the cursor now | `Alt` + `H` |
 
-On a Mac keyboard, `Alt` is **Option**. You can change every binding in **Options** if a site or the browser uses the same keys. Shortcuts ignore text fields and editable content.
+On a Mac keyboard, `Alt` is **Option**. You can change every binding in settings if a site or the browser uses the same keys. Shortcuts ignore text fields and editable content.
 
 Within each permitted frame, VideoTune chooses the video with the largest visible area. A playing video wins when two candidates have the same area. Cross-origin frames need their own matching permission.
 
 Pan and zoom reset on page reload. Switching to another player clears the previous player's adjustment. Resetting manual framing keeps any active auto-align offset. Turning a site off restores the inline transform and transform origin that the player had before VideoTune changed them.
 
+## YouTube watch time
+
+All limits start off. On YouTube, the popup offers a daily limit in one click and then shows how much time is left. The rest is in settings.
+
+![The watch time settings, with sample data](docs/settings.png)
+
+- Set the daily limit by dragging seven bars, one per weekday. You can change them together, as weekdays and weekend, or one at a time. The top of a bar means no limit and the bottom means no YouTube that day.
+- Shorts can be allowed, given their own daily allowance inside the daily limit, or blocked.
+- Bedtime stops videos between two times, including overnight.
+- A break reminder appears after a stretch of watching without a five-minute gap.
+- Extensions add a few minutes when time runs out. You choose how many a day, how long each lasts, and whether there is a wait before one starts. Days set to no YouTube have none.
+- **Finish the current video** offers to let a nearly finished video end, once a day. Reloading the page cancels it.
+- A heads-up can appear on the player before time runs out, and a countdown can show always, in the last 10 minutes, or never.
+- **Lock limits** holds looser changes until midnight, along with any attempt to turn VideoTune off on YouTube. Stricter changes apply right away. You can still remove the extension in Chrome.
+
+Time counts while a video, live stream or Short plays on its own YouTube page or in the miniplayer, in a visible tab. Paused video, background tabs, feed previews and players embedded on other sites do not count. Ads on a counted page do. Two visible windows playing at once count the same minutes once. Totals reset at local midnight, and each browser profile keeps its own.
+
+The chart shows the last 14 days. VideoTune counts while a limit that uses time, bedtime, or break reminders are on. Turn on **Keep counting without a limit** to fill the chart without one.
+
+If you used the 1.3 limit, its minutes and Shorts setting carry over with no extensions, so the upgrade does not loosen them.
+
 ## Settings
 
-The popup controls **Auto align to top** and **Hide cursor when idle** for the current hostname. Feature overrides are separate for `www.youtube.com` and `youtube.com`.
+The popup controls **Align picture to the top** and **Hide the cursor when idle** for the current hostname. Those choices are separate for `www.youtube.com` and `youtube.com`.
 
-**Options** sets the defaults used on other enabled hosts: cursor hiding, auto-align, idle delay, zoom step, and movement step. It also lists enabled sites, saved displays, keyboard bindings, and per-host feature overrides. Changes save as you make them. Auto-align starts off; idle cursor hiding starts on.
-
-## YouTube limits
-
-Open **Options** and find **YouTube limits**. You can turn either control on independently.
-
-- Turn on **Limit daily watch time** and choose how many minutes you want. Regular videos, live streams and Shorts count while they play in a visible YouTube tab. Paused videos, background tabs, feed previews and embedded players use none of your allowance. Two visible windows playing at once count the same minutes only once. When time runs out, playback pauses until local midnight. Choose **Stay on this page** to keep reading the comments.
-- Turn on **Block the Shorts feed** to stop playback when you open the feed or follow a direct Shorts link. Regular videos remain available.
-
-The popup on YouTube shows your remaining allowance. Your settings sync through Chrome, but each browser profile keeps its own total. VideoTune stores playback intervals for the daily count without collecting video titles or URLs.
-
+The settings page sets the defaults used on other enabled hosts: cursor hiding, auto-align, idle time, zoom step, and move step. It also lists enabled sites, saved displays, keyboard shortcuts, and hosts with their own choices. Changes save as you make them. Auto-align starts off; idle cursor hiding starts on.
 
 ## Displays and the Mac notch
 
-VideoTune saves each display's size, pixel ratio, and measured top inset locally. Auto-align uses that geometry for fullscreen YouTube watch and embed pages, with a 16:9 assumption when the reported frame is close to that ratio. Shorts and clearly different aspect ratios use the reported size.
+VideoTune saves each display's size, pixel ratio, and measured top inset locally. Auto-align uses that geometry for full screen YouTube watch and embed pages, with a 16:9 assumption when the reported frame is close to that ratio. Shorts and clearly different aspect ratios use the reported size.
 
-If the picture clips at the top, leave browser fullscreen and click **Recalc** in the popup, or **Recalculate this display** in Options. A windowed measurement lets Chrome report the menu-bar inset. Recalculate after changing display scaling as well.
+If the picture clips at the top, leave browser full screen and click **Remeasure** in the popup, or **Remeasure this display** in settings. A windowed measurement lets Chrome report the menu-bar inset. Remeasure after changing display scaling as well.
 
-Screens with the same dimensions and pixel ratio share a profile. The notch measurement is a browser-derived estimate and may need recalculation after display or operating-system changes.
+Screens with the same dimensions and pixel ratio share a profile. The notch measurement is a browser-derived estimate and may need remeasuring after display or operating-system changes.
 
 ## Limits
 
@@ -74,13 +89,15 @@ Screens with the same dimensions and pixel ratio share a profile. The notch meas
 - Cross-origin video often blocks pixel sampling. Auto-align then uses player geometry; it cannot identify black bars encoded into those frames.
 - Very dark scenes can look like black bars. For readable video, the sampler takes multiple samples over time before applying a correction.
 - Some players replace video elements or rewrite styles. VideoTune can reapply a transform to an existing element; a replacement element starts with its own state.
+- Watch limits cover `www.youtube.com`, `m.youtube.com` and `youtube.com`. They do not cover YouTube Music or embedded players.
+- Once time is up, a video already playing in a hidden tab is paused when you return to that tab.
 - Browser pages, the Chrome Web Store, file URLs, and players inside frames without a matching grant are outside the supported scope.
 
 ## How it works
 
-The background service worker owns permissions and dynamic script registration. It responds to installation, startup, permission changes, and popup messages. It has no page-navigation listener or recurring background timer.
+The background service worker owns permissions, dynamic script registration and the watch-time ledger. It responds to installation, startup, permission changes, and messages from the popup, settings page and YouTube tabs. It has no page-navigation listener or recurring background timer.
 
-Content scripts discover video elements and manage transforms, alignment, and cursor hiding. They run only on the built-in or explicitly enabled hosts, plus temporary one-page sessions. Video discovery polls only after a frame contains video and pauses polling while the page is hidden.
+Content scripts discover video elements and manage transforms, alignment, and cursor hiding. On YouTube they also count playback and report closed intervals, which the worker merges. They run only on the built-in or explicitly enabled hosts, plus temporary one-page sessions. Video discovery reacts to page events and stops while the page is hidden.
 
 The runtime is plain JavaScript with no build step or third-party packages. The source modules live under `src/common`, `src/content`, `src/background`, `src/popup`, and `src/options`. See [contributing](CONTRIBUTING.md) for checks and a manual test sequence.
 
@@ -94,10 +111,10 @@ npm run check
 npm run package
 ```
 
-The package command writes `release/videotune-1.2.0.zip`. It contains the loadable extension, license and user documentation. Tests and development tools stay in the source repository. The ZIP uses fixed file dates and permissions so repeated packaging of the same files produces the same archive.
+The package command writes `release/videotune-2.0.0.zip`. It contains the loadable extension, license and user documentation. Tests and development tools stay in the source repository. The ZIP uses fixed file dates and permissions so repeated packaging of the same files produces the same archive.
 
-The automated checks cover syntax, manifest and UI resource paths, permission scope, registration and revocation, teardown, display geometry, video selection, and restoration of player styles. Live browser testing is separate from those checks.
+The automated checks cover syntax, manifest and UI resource paths, permission scope, registration and revocation, teardown, display geometry, video selection, restoration of player styles, and the watch limits. Live browser testing is separate from those checks.
 
 ## License
 
-[MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the runtime and tooling inventory.
+[MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the bundled font and the runtime and tooling inventory.

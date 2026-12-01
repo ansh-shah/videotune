@@ -8,7 +8,7 @@ VERSION = json.loads((ROOT / "manifest.json").read_text())["version"]
 OUTPUT = ROOT / "release" / f"videotune-{VERSION}.zip"
 FILES = [ROOT / name for name in ["manifest.json", "LICENSE", "README.md", "PRIVACY.md", "CONTRIBUTING.md", "THIRD_PARTY_NOTICES.md"]]
 for directory in ["src", "icons"]:
-    FILES.extend(path for path in (ROOT / directory).rglob("*") if path.is_file())
+    FILES.extend(path for path in (ROOT / directory).rglob("*") if path.is_file() and path.name != ".DS_Store")
 OUTPUT.parent.mkdir(exist_ok=True)
 with zipfile.ZipFile(OUTPUT, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
     for path in sorted(FILES):
