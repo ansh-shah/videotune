@@ -3,99 +3,196 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VideoTune Options</title>
+  <title>VideoTune settings</title>
+  <link rel="stylesheet" href="../common/ui.css">
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-  <div class="page">
-    <header class="head">
-      <span class="mark" aria-hidden="true"></span>
-      <h1>VideoTune</h1>
-      <span class="head-note">Changes save automatically</span>
-    </header>
+  <header class="side">
+    <div class="brand" id="brand"><h1>VideoTune</h1></div>
+    <nav aria-label="Settings">
+      <a href="#watch-time">Watch time</a>
+      <a href="#framing">Framing and cursor</a>
+      <a href="#shortcuts">Shortcuts</a>
+      <a href="#sites">Sites</a>
+      <a href="#displays">Displays</a>
+    </nav>
+    <p class="saved" id="toast" role="status"></p>
+  </header>
 
-    <section class="card" id="youtube-limits" aria-labelledby="youtubeHeading">
-      <h2 id="youtubeHeading">YouTube limits</h2>
-      <p class="hint" id="watchLimitHelp">Time counts while a video, live stream or Short plays on its own YouTube page in a visible tab. When you reach your limit, playback pauses until midnight on this device.</p>
-      <div class="row">
-        <label class="label" for="dailyLimitEnabled">Limit daily watch time</label>
-        <input type="checkbox" id="dailyLimitEnabled" aria-describedby="watchLimitHelp" disabled>
+  <main>
+    <section id="watch-time" aria-labelledby="watchHeading">
+      <h2 id="watchHeading">YouTube watch time</h2>
+      <p class="lead">Time counts while a video, live stream or Short plays on its own YouTube page in a visible tab.</p>
+
+      <div class="banner" id="pendingBanner" hidden>
+        <p>Some of your changes are looser than the locked limits, so they start at midnight. Stricter changes already apply.</p>
+        <button type="button" class="btn" id="discardPending">Keep current limits</button>
       </div>
-      <div class="row">
-        <label class="label" for="dailyLimitMinutes">Minutes per day</label>
-        <input type="number" id="dailyLimitMinutes" value="30" min="1" max="1440" step="1" required disabled>
+      <p class="error" id="limitError" role="alert" hidden></p>
+
+      <div class="overview">
+        <div class="today" id="today">
+          <div class="today-left wide" id="todayLeft"></div>
+          <div class="meter" id="todayMeter" hidden><i></i></div>
+          <div class="today-meta" id="todayMeta"></div>
+        </div>
+        <div class="chart-panel">
+          <div class="chart-head">
+            <h3>Last 14 days</h3>
+            <div class="legend"><span><i class="k-video"></i>Videos</span><span><i class="k-shorts"></i>Shorts</span><span><i class="k-limit"></i>Limit</span></div>
+          </div>
+          <div class="chart" id="chart"></div>
+          <div class="chart-foot"><span id="chartStats"></span><details id="chartTable"><summary>Show as table</summary><div class="table-scroll"><table><thead><tr><th scope="col">Day</th><th scope="col">Watched</th><th scope="col">Shorts</th><th scope="col">Limit</th><th scope="col">Extensions</th></tr></thead><tbody></tbody></table></div></details></div>
+        </div>
       </div>
-      <div class="row">
-        <label class="label" for="blockShorts">Block the Shorts feed</label>
-        <input type="checkbox" id="blockShorts" disabled>
+
+      <div class="group">
+        <div class="row head">
+          <div><h3 id="dailyLabel">Daily limit</h3><p>Playback pauses when the day's time is used up, until midnight.</p></div>
+          <label class="switch"><input type="checkbox" data-limit="daily" aria-labelledby="dailyLabel"><span></span></label>
+        </div>
+        <div class="week" id="week">
+          <div class="week-tools">
+            <div class="seg" role="radiogroup" aria-label="Days to change together">
+              <label><input type="radio" name="group" value="all"><span>Every day</span></label>
+              <label><input type="radio" name="group" value="split"><span>Weekdays and weekend</span></label>
+              <label><input type="radio" name="group" value="each"><span>Each day</span></label>
+            </div>
+            <p class="week-total" id="weekTotal"></p>
+          </div>
+          <div class="days" id="days"></div>
+          <p class="week-hint">Drag a bar. The top is no limit, the bottom is no YouTube that day.</p>
+        </div>
       </div>
-      <p class="limit-error" id="limitError" role="alert" hidden></p>
+
+      <div class="group">
+        <div class="row head"><div><h3>When time runs out</h3></div></div>
+        <div class="row">
+          <div><label for="extensions">Extensions per day</label><p>How many, and how long each one lasts.</p></div>
+          <div class="pair">
+            <select id="extensions" data-limit="extensions"><option value="0">None</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="5">5</option></select>
+            <span aria-hidden="true">×</span>
+            <select data-limit="extensionMinutes" aria-label="Minutes per extension"><option value="1">1 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option></select>
+          </div>
+        </div>
+        <div class="row">
+          <div><label for="extensionWait">Wait before an extension</label><p>A short pause to think it over.</p></div>
+          <select id="extensionWait" data-limit="extensionWait"><option value="0">No wait</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select>
+        </div>
+        <div class="row">
+          <div><label for="finishMinutes">Finish the current video</label><p>Offered once a day, if the video is nearly over.</p></div>
+          <select id="finishMinutes" data-limit="finishMinutes"><option value="0">Never</option><option value="5">If under 5 min remain</option><option value="10">If under 10 min remain</option><option value="15">If under 15 min remain</option><option value="30">If under 30 min remain</option></select>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="row head"><div><h3>Heads-up</h3></div></div>
+        <div class="row">
+          <div><label for="warnMinutes">Warn me</label><p>A note on the player, with a second one at 1 minute.</p></div>
+          <select id="warnMinutes" data-limit="warnMinutes"><option value="0">Never</option><option value="1">1 min before</option><option value="5">5 min before</option><option value="10">10 min before</option><option value="15">15 min before</option></select>
+        </div>
+        <div class="row">
+          <div><label for="timer">Countdown on the player</label></div>
+          <select id="timer" data-limit="timer"><option value="off">Hidden</option><option value="ending">Last 10 minutes</option><option value="always">Always</option></select>
+        </div>
+        <div class="row">
+          <div><label for="breakEvery">Break reminder</label><p>Counts watching without a gap of 5 minutes.</p></div>
+          <select id="breakEvery" data-limit="breakEvery"><option value="0">Off</option><option value="15">After 15 min</option><option value="20">After 20 min</option><option value="30">After 30 min</option><option value="45">After 45 min</option><option value="60">After 1 h</option><option value="90">After 1 h 30 min</option></select>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="row">
+          <div><h3 id="shortsLabel">Shorts</h3><p id="shortsHelp"></p></div>
+          <div class="pair">
+            <label class="inline" id="shortsMinutesWrap"><input type="number" id="shortsMinutes" min="1" max="1440" step="1" required aria-label="Minutes of Shorts per day"> min</label>
+            <div class="seg" role="radiogroup" aria-labelledby="shortsLabel">
+              <label><input type="radio" name="shorts" value="allow"><span>Allow</span></label>
+              <label><input type="radio" name="shorts" value="limit"><span>Limit</span></label>
+              <label><input type="radio" name="shorts" value="block"><span>Block</span></label>
+            </div>
+          </div>
+        </div>
+        <div class="row">
+          <div><h3 id="bedtimeLabel">Bedtime</h3><p>No YouTube videos between these times.</p></div>
+          <div class="pair">
+            <span class="pair" id="bedTimes"><input type="time" id="bedStart" required aria-label="Bedtime starts"><span>to</span><input type="time" id="bedEnd" required aria-label="Bedtime ends"></span>
+            <label class="switch"><input type="checkbox" data-limit="bedtime" aria-labelledby="bedtimeLabel"><span></span></label>
+          </div>
+        </div>
+        <div class="row">
+          <div><h3 id="lockLabel">Lock limits</h3><p>Loosening a limit, or turning VideoTune off on YouTube, has to wait until midnight. Tightening is always immediate.</p></div>
+          <label class="switch"><input type="checkbox" data-limit="lock" aria-labelledby="lockLabel"><span></span></label>
+        </div>
+        <div class="row">
+          <div><h3 id="historyLabel">Keep counting without a limit</h3><p>Fills the chart even when nothing is limited. Only daily totals are kept, on this device, for 120 days. No titles or links.</p></div>
+          <div class="pair">
+            <button type="button" class="btn danger" id="clearHistory">Clear history</button>
+            <label class="switch"><input type="checkbox" data-limit="history" aria-labelledby="historyLabel"><span></span></label>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <section class="card">
-      <h2>Enabled sites</h2>
-      <p class="hint">YouTube and Nebula are included. Add another hostname from the popup while visiting it.</p>
-      <div id="siteList" class="domains"></div>
-    </section>
-
-    <section class="card">
-      <h2>Defaults</h2>
-      <p class="hint">Enabled hosts use these settings unless they have a feature override.</p>
-
-      <div class="row">
-        <label class="label" for="cursorHideDefault">Hide cursor when idle</label>
-        <input type="checkbox" id="cursorHideDefault">
-      </div>
-      <div class="row">
-        <label class="label" for="autoAlignDefault">Auto align to top</label>
-        <input type="checkbox" id="autoAlignDefault">
-      </div>
-      <div class="row">
-        <label class="label" for="cursorIdleMs">Cursor idle delay <span class="unit">ms</span></label>
-        <input type="number" id="cursorIdleMs" min="500" max="10000" step="100">
-      </div>
-      <div class="row">
-        <label class="label" for="zoomStep">Zoom step <span class="unit">fraction</span></label>
-        <input type="number" id="zoomStep" min="0.02" max="0.5" step="0.01">
-      </div>
-      <div class="row">
-        <label class="label" for="moveStepPx">Move step <span class="unit">px</span></label>
-        <input type="number" id="moveStepPx" min="5" max="200" step="1">
+    <section id="framing" aria-labelledby="framingHeading">
+      <h2 id="framingHeading">Framing and cursor</h2>
+      <p class="lead">These apply on every site, unless you change a switch in the popup for one site.</p>
+      <div class="group">
+        <div class="row">
+          <div><h3 id="alignLabel">Align picture to the top</h3><p>Removes the empty space above the picture. On a Mac with a notch, full screen video sits just below it.</p></div>
+          <label class="switch"><input type="checkbox" id="autoAlignDefault" aria-labelledby="alignLabel"><span></span></label>
+        </div>
+        <div class="row">
+          <div><label for="zoomStep">Zoom step</label></div>
+          <div class="slider"><input type="range" class="line" id="zoomStep" min="2" max="50" step="1"><output for="zoomStep"></output></div>
+        </div>
+        <div class="row">
+          <div><label for="moveStepPx">Move step</label></div>
+          <div class="slider"><input type="range" class="line" id="moveStepPx" min="5" max="200" step="5"><output for="moveStepPx"></output></div>
+        </div>
+        <div class="row">
+          <div><h3 id="cursorLabel">Hide the cursor when idle</h3><p>Only while it rests over a video.</p></div>
+          <label class="switch"><input type="checkbox" id="cursorHideDefault" aria-labelledby="cursorLabel"><span></span></label>
+        </div>
+        <div class="row">
+          <div><label for="cursorIdleMs">Idle time before hiding</label></div>
+          <div class="slider"><input type="range" class="line" id="cursorIdleMs" min="500" max="10000" step="100"><output for="cursorIdleMs"></output></div>
+        </div>
       </div>
     </section>
 
-    <section class="card">
-      <div class="card-head">
-        <h2>Displays</h2>
-        <button type="button" class="btn" id="recalcDisplay">Recalculate this display</button>
-      </div>
-      <p class="hint">Auto-align uses saved screen measurements to position fullscreen YouTube video. Recalculate outside fullscreen after changing scaling, or if the picture clips at the top.</p>
-      <div id="displayList" class="domains"></div>
+    <section id="shortcuts" aria-labelledby="shortcutsHeading">
+      <div class="section-head"><h2 id="shortcutsHeading">Shortcuts</h2><button type="button" class="btn" id="resetKeys">Reset all</button></div>
+      <p class="lead">Click a shortcut, then press the new keys. Escape cancels.</p>
+      <p class="error" id="keyError" role="alert" hidden></p>
+      <div class="group keys" id="keybinds"></div>
     </section>
 
-    <section class="card">
-      <div class="card-head">
-        <h2>Keyboard shortcuts</h2>
-        <button type="button" class="btn" id="resetKeys">Reset to defaults</button>
-      </div>
-      <p class="hint">Click Change, then press the key combination. Escape cancels.</p>
-      <div id="keybinds" class="keybinds"></div>
+    <section id="sites" aria-labelledby="sitesHeading">
+      <h2 id="sitesHeading">Sites</h2>
+      <p class="lead">VideoTune only runs where you turn it on. Add a site from the popup while you are on it.</p>
+      <div class="group list" id="siteList"></div>
+      <h3 class="sub">Changed for one site</h3>
+      <div class="group list" id="domains"></div>
     </section>
 
-    <section class="card">
-      <h2>Per-site feature settings</h2>
-      <p class="hint">These overrides come from the popup. Remove an override to use the defaults for that hostname.</p>
-      <div id="domains" class="domains"></div>
+    <section id="displays" aria-labelledby="displaysHeading">
+      <div class="section-head"><h2 id="displaysHeading">Displays</h2><button type="button" class="btn" id="recalcDisplay">Remeasure this display</button></div>
+      <p class="lead">Each screen is measured once so aligned video clears the camera notch. Remeasure outside full screen after a scaling change, or if the picture clips at the top.</p>
+      <div class="group list" id="displayList"></div>
     </section>
-  </div>
+  </main>
 
-  <div class="toast" id="toast" hidden>Saved</div>
+  <div class="tip" id="tip" hidden></div>
 
   <script src="../common/constants.js"></script>
   <script src="../common/settings.js"></script>
+  <script src="../common/limits.js"></script>
   <script src="../common/sites.js"></script>
   <script src="../common/displays.js"></script>
-  <script src="../common/youtube-prefs.js"></script>
+  <script src="../common/ui.js"></script>
+  <script src="watch-time.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

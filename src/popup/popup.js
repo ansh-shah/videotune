@@ -1,531 +1,426 @@
 (function () {
   'use strict';
 
-  var VTX = globalThis.VTX || {};
-
-  var ACTIONS = [
-    ['moveUp', 'Move up'],
-    ['moveDown', 'Move down'],
-    ['moveLeft', 'Move left'],
-    ['moveRight', 'Move right'],
-    ['zoomIn', 'Zoom in'],
-    ['zoomOut', 'Zoom out'],
-    ['reset', 'Reset'],
-    ['toggleAutoAlign', 'Toggle auto align'],
-    ['hideCursorNow', 'Hide cursor now']
-  ];
-
-  var CODE_SYMBOLS = {
-    ArrowUp: '↑',
-    ArrowDown: '↓',
-    ArrowLeft: '←',
-    ArrowRight: '→',
-    Equal: '=',
-    Minus: '−',
-    Space: '␣',
-    Escape: 'Esc',
-    Enter: '⏎',
-    Backspace: '⌫',
-    Tab: '⇥'
-  };
-
-  function codeLabel(code) {
-    if (!code) return '?';
-    if (CODE_SYMBOLS[code]) return CODE_SYMBOLS[code];
-    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
-    if (/^Numpad/.test(code)) return code.slice(6);
-    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
-    return code;
-  }
-
-  function comboLabel(combo) {
-    if (!combo || !combo.code) return '—';
-    var parts = [];
-    if (combo.ctrl) parts.push('⌃');
-    if (combo.alt) parts.push('⌥');
-    if (combo.shift) parts.push('⇧');
-    if (combo.meta) parts.push('⌘');
-    parts.push(codeLabel(combo.code));
-    return parts.join('');
-  }
-
-  var els = {
-    host: document.getElementById('host'),
-    main: document.getElementById('main'),
-    empty: document.getElementById('empty'),
-    keys: document.getElementById('keys'),
-    features: document.getElementById('features'),
-    siteLabel: document.getElementById('siteLabel'),
-    siteEnabled: document.getElementById('siteEnabled'),
-    oncePill: document.getElementById('oncePill'),
-    autoAlign: document.getElementById('autoAlign'),
-    cursorHide: document.getElementById('cursorHide'),
-    enableOnce: document.getElementById('enableOnce'),
-    openSites: document.getElementById('openSites'),
-    openOptions: document.getElementById('openOptions'),
-    displaySize: document.getElementById('displaySize'),
-    displayMeta: document.getElementById('displayMeta'),
-    recalcDisplay: document.getElementById('recalcDisplay')
-  };
+  const VTX = globalThis.VTX;
+  const { sendMessage, comboLabel, el, brandMark } = VTX.ui;
+  const L = VTX.limits;
+  const $ = id => document.getElementById(id);
 
   /* Everything the click handlers need is precomputed here: chrome discards the
      user gesture if permissions.request() is not the first await in the chain. */
-  var state = {
+  const state = {
     hostname: null,
     url: null,
     tabId: null,
-    scope: 'host',
-    pattern: null,       // pattern derived for the current scope choice
+    pattern: null,       // pattern a new grant would use
     activePattern: null, // pattern this url is currently enabled under, if any
     enabled: false,
     once: false,         // activeTab injection for this tab, not persisted
-    count: 0
+    locked: false
   };
-  var writing = false;
-  var refreshYouTube = null;
 
-  function sites() {
-    return VTX.sites || null;
+  function showEmpty(title, text) {
+    $('main').hidden = true;
+    $('empty').hidden = false;
+    if (title) $('emptyTitle').textContent = title;
+    if (text) $('emptyText').textContent = text;
   }
 
-  function sendMessage(msg) {
-    return new Promise(function (resolve) {
-      try {
-        chrome.runtime.sendMessage(msg, function (res) {
-          if (chrome.runtime.lastError) return resolve(null);
-          resolve(res || null);
-        });
-      } catch (e) {
-        resolve(null);
-      }
-    });
-  }
+  // ------------------------------------------------------------------- site --
 
-  function showUnsupported(message) {
-    els.host.textContent = '';
-    els.main.hidden = true;
-    els.empty.hidden = false;
-    els.empty.textContent = message || 'No controllable page';
-    els.enableOnce.hidden = true;
-  }
-
-  function isHttpUrl(url) {
-    try {
-      var parsed = new URL(url);
-      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-    } catch (e) {
-      return false;
+  async function loadSites() {
+    const reply = await sendMessage({ type: 'VTX_LIST_SITES' });
+    const sites = (reply && reply.sites) || {};
+    state.activePattern = Object.keys(sites).find(p => VTX.sites.matchesUrl(p, state.url)) || null;
+    state.enabled = !!state.activePattern;
+    if (state.enabled) {
+      state.once = false;
+    } else {
+      // A one-time grant can outlive the popup that enabled it.
+      const status = await chrome.tabs.sendMessage(state.tabId, { type: 'VTX_CONTENT_STATUS' }, { frameId: 0 })
+        .catch(() => null);
+      state.once = !!(status && status.running);
     }
+    render();
   }
 
-  function activeTabHostname() {
-    return new Promise(function (resolve) {
+  function render() {
+    const live = state.enabled || state.once;
+    $('siteLabel').textContent = state.hostname;
+    $('siteEnabled').checked = state.enabled;
+    $('siteEnabled').disabled = state.locked && state.enabled;
+    $('siteNote').textContent = state.locked && state.enabled ? 'Locked on with your watch limits'
+      : state.enabled ? 'On' : state.once ? 'On for this visit' : 'Off';
+    $('off').hidden = live;
+    $('offTitle').textContent = 'VideoTune is off on ' + state.hostname;
+    $('features').hidden = !live;
+    renderTime();
+    if (live) refreshFrame();
+    $('main').hidden = false;
+  }
+
+  function enable() {
+    const { pattern, tabId } = state;
+    $('siteEnabled').checked = false;
+    /* first call in the handler: no await may precede it. Built-in sites
+       already hold the permission, so this resolves true without a prompt. */
+    chrome.permissions.request({ origins: [pattern] }, async function (granted) {
+      if (chrome.runtime.lastError || !granted) return render();
+      const reply = await sendMessage({ type: 'VTX_ENABLE_SITE', pattern, host: VTX.sites.hostOf(pattern), scope: 'host', tabId });
+      if (!reply || !reply.ok) $('siteNote').textContent = 'Couldn\'t turn on here. Reload the page and try again.';
+      else await loadSites();
+    });
+  }
+
+  async function disable() {
+    const reply = await sendMessage({ type: 'VTX_DISABLE_SITE', pattern: state.activePattern });
+    if (reply && reply.reason === 'locked') state.locked = true;
+    await loadSites();
+  }
+
+  async function enableOnce() {
+    const reply = await sendMessage({ type: 'VTX_INJECT_ONCE', tabId: state.tabId });
+    if (!reply || !reply.ok) {
+      $('siteNote').textContent = 'This page doesn\'t allow extensions.';
+      return;
+    }
+    state.once = true;
+    render();
+  }
+
+  // ------------------------------------------------------------------- time --
+
+  let record;
+  let limitsFailed = false;
+  let day = null;
+  let timeTimer = null;
+
+  function shortsText(settings, today) {
+    if (settings.shorts === 'block') return 'Shorts blocked';
+    if (settings.shorts !== 'limit') return '';
+    const left = Math.max(0, Math.ceil(L.shortsLeft(settings, today) / L.MINUTE));
+    return L.duration(left) + ' of Shorts left';
+  }
+
+  function bedtimeText(settings, now) {
+    const bed = L.bedtime(settings, now);
+    if (!settings.bedtime || bed.changesAt === Infinity) return '';
+    if (bed.active) return (now < (day && day.passUntil || 0) ? 'Bedtime until ' : 'Until ') + L.clock(settings.bedEnd);
+    return bed.changesAt - now < 3 * 3600000 ? 'Bedtime at ' + L.clock(settings.bedStart) : '';
+  }
+
+  function renderTime() {
+    clearTimeout(timeTimer);
+    const onYouTube = L.isYouTubeHost(state.hostname) && (state.enabled || state.once);
+    const loaded = record !== undefined;
+    const now = Date.now();
+    const settings = L.resolve(record || null, now);
+    const active = L.restricts(settings) || settings.history;
+    $('time').hidden = !onYouTube || limitsFailed || !loaded || !active;
+    $('quick').hidden = !onYouTube || limitsFailed || !loaded || active;
+    if ($('time').hidden) return;
+
+    const today = day && day.dayStartMs <= now && now < day.nextResetMs ? day : { ...L.dayBounds(now), usedMs: 0 };
+    const limit = L.dayLimit(settings, now);
+    const left = L.dailyLeft(settings, today);
+    const bed = L.bedtime(settings, now);
+    const bedNow = bed.active && now >= (today.passUntil || 0);
+    const over = left <= 0 || bedNow;
+    const used = today.usedMs / L.MINUTE;
+
+    $('time').classList.toggle('over', over);
+    $('timeLeft').textContent = bedNow ? 'Bedtime'
+      : left <= 0 ? 'Time\'s up today'
+      : Number.isFinite(left) ? L.duration(Math.ceil(left / L.MINUTE)) + ' left'
+      : L.tracks(settings) ? L.duration(Math.floor(used)) + ' today' : 'No daily limit';
+    $('timeMeter').hidden = limit === null;
+    if (limit !== null) {
+      const total = limit * L.MINUTE + (today.bonusMs || 0);
+      $('timeMeter').firstElementChild.style.width = (total > 0 ? Math.min(100, 100 * today.usedMs / total) : 100) + '%';
+    }
+    const parts = [];
+    if (limit !== null) parts.push(L.duration(Math.floor(used)) + ' of ' + L.duration(limit) + ' used');
+    parts.push(shortsText(settings, today), bedtimeText(settings, now));
+    if (limit !== null && settings.extensions) {
+      const n = L.extensionsLeft(settings, today);
+      parts.push(n + (n === 1 ? ' extension left' : ' extensions left'));
+    }
+    $('timeMeta').textContent = parts.filter(Boolean).join(', ');
+    timeTimer = setTimeout(loadDay, 30000);
+  }
+
+  async function loadDay() {
+    const reply = await sendMessage({ type: 'VTX_YT_USAGE' });
+    if (reply && reply.ok) day = reply;
+    renderTime();
+  }
+
+  function applyRecord(next) {
+    record = next;
+    const settings = L.resolve(record, Date.now());
+    state.locked = settings.lock && L.restricts(settings) && L.isYouTubeHost(state.hostname);
+    render();
+  }
+
+  function wireTime() {
+    if (!L.isYouTubeHost(state.hostname)) return;
+    L.onChange(applyRecord);
+    L.readRecord().then(function (next) {
+      if (record === undefined) applyRecord(next);
+    }, function () {
+      limitsFailed = true;
+      renderTime();
+    });
+    loadDay();
+    chrome.storage.local.onChanged.addListener(function (changes) {
+      if (!changes.youtubeUsage) return;
+      day = changes.youtubeUsage.newValue;
+      renderTime();
+    });
+    $('quickChips').addEventListener('click', async function (event) {
+      const minutes = Number(event.target.dataset.minutes);
+      if (!minutes) return;
       try {
-        chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
-          if (chrome.runtime.lastError || !tabs || !tabs.length) return resolve(null);
-          var tab = tabs[0];
-          var url = tab && tab.url;
-          if (!url) return resolve(null);
-          try {
-            var parsed = new URL(url);
-            resolve({
-              hostname: parsed.hostname || null,
-              url: url,
-              tabId: typeof tab.id === 'number' ? tab.id : null
-            });
-          } catch (e) {
-            resolve(null);
-          }
-        });
+        await L.save({ daily: true, minutes: Array(7).fill(minutes) });
       } catch (e) {
-        resolve(null);
+        $('quickError').textContent = 'Couldn\'t save the limit. Try again.';
+        $('quickError').hidden = false;
       }
     });
   }
 
-  /* ---------- opt-in ---------- */
+  // ---------------------------------------------------------------- framing --
 
-  function derivePattern(scope) {
-    var s = sites();
-    if (!s || !state.url) return null;
+  let frame = null;
+  let frameId = null;
+  let frameScale = 1;
+  let sending = false;
+  let queued = null;
+  let drag = null;
+  let pollTimer = null;
+
+  /** The frame that holds the largest video on the page. */
+  async function findFrame() {
     try {
-      return s.derivePattern(state.url, scope) || null;
+      const results = await chrome.scripting.executeScript({
+        target: { tabId: state.tabId, allFrames: true },
+        func: () => (globalThis.VTX && globalThis.VTX.main && globalThis.VTX.main.frameInfo ? globalThis.VTX.main.frameInfo() : null)
+      });
+      let best = null;
+      for (const r of results) if (r.result && (!best || r.result.area > best.result.area)) best = r;
+      frameId = best ? best.frameId : null;
+      return best ? best.result : null;
     } catch (e) {
+      frameId = null;
       return null;
     }
   }
 
-  function hostLabel(pattern) {
-    var s = sites();
-    if (pattern && s && typeof s.hostOf === 'function') {
-      try {
-        var host = s.hostOf(pattern);
-        if (host) return host;
-      } catch (e) {
-        /* fall through to the raw hostname */
+  async function refreshFrame() {
+    clearTimeout(pollTimer);
+    if (!drag && !sending) {
+      const info = frameId === null ? await findFrame()
+        : await chrome.tabs.sendMessage(state.tabId, { type: 'VTX_FRAME' }, { frameId }).catch(() => null);
+      if (!info) frameId = null;
+      if (!drag && !sending) {
+        frame = info;
+        drawFrame();
       }
     }
-    return state.hostname || 'this site';
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(refreshFrame, 800);
   }
 
-  function coversUrl(pattern) {
-    var s = sites();
-    if (s && typeof s.matchesUrl === 'function') {
-      try {
-        return !!s.matchesUrl(pattern, state.url);
-      } catch (e) {
-        /* fall through to the derived pattern */
-      }
-    }
-    return pattern === state.pattern;
+  function drawFrame() {
+    const pad = $('pad');
+    pad.classList.toggle('none', !frame);
+    $('padScreen').hidden = !frame;
+    $('padEmpty').hidden = !!frame;
+    for (const id of ['zoomIn', 'zoomOut']) $(id).disabled = !frame;
+    $('resetView').disabled = !frame || (frame.scale === 1 && frame.x === 0 && frame.y === 0);
+    $('zoomValue').textContent = Math.round((frame ? frame.scale : 1) * 100) + '%';
+    if (!frame) return;
+    frameScale = Math.min((pad.clientWidth - 40) / frame.stageWidth, (pad.clientHeight - 34) / frame.stageHeight);
+    $('padScreen').style.width = frame.stageWidth * frameScale + 'px';
+    $('padScreen').style.height = frame.stageHeight * frameScale + 'px';
+    const picture = $('padPicture').style;
+    picture.width = frame.width * frameScale + 'px';
+    picture.height = frame.height * frameScale + 'px';
+    picture.transform = 'translate(-50%, -50%) translate(' + frame.x * frameScale + 'px, ' + (frame.y + frame.baseY) * frameScale + 'px) scale(' + frame.scale + ')';
   }
 
-  function loadSites() {
-    return sendMessage({ type: 'VTX_LIST_SITES' }).then(async function (res) {
-      var map = (res && res.sites) || {};
-      var patterns = Object.keys(map);
-      state.count = patterns.length;
-      state.activePattern = null;
-      for (var i = 0; i < patterns.length; i++) {
-        if (coversUrl(patterns[i])) {
-          state.activePattern = patterns[i];
-          break;
-        }
-      }
-      state.enabled = !!state.activePattern;
-      state.required = state.enabled && !!map[state.activePattern].required;
-      if (state.enabled) {
-        state.once = false;
-        var entry = map[state.activePattern] || {};
-        state.scope = entry.scope === 'host' ? 'host' : 'domain';
-      } else {
-        // A one-time grant can outlive the popup that enabled it.
-        const status = await chrome.tabs.sendMessage(state.tabId, { type: 'VTX_CONTENT_STATUS' }, { frameId: 0 })
-          .catch(function () { return null; });
-        state.once = !!(status && status.running);
-      }
-      state.pattern = derivePattern(state.scope);
-    });
-  }
-
-  function render() {
-    var pattern = state.activePattern || state.pattern;
-    els.siteLabel.textContent = 'Enable on ' + hostLabel(pattern);
-    els.siteLabel.title = pattern || '';
-    els.siteEnabled.checked = state.enabled;
-    els.siteEnabled.disabled = !!state.required;
-    els.oncePill.hidden = !(state.once && !state.enabled);
-
-    /* content scripts read the sync settings, so a one-shot injection makes the
-       feature rows live too — just without a persisted site entry. */
-    var live = state.enabled || state.once;
-    els.features.classList.toggle('dim', !live);
-    els.autoAlign.disabled = !live;
-    els.cursorHide.disabled = !live;
-
-    els.enableOnce.hidden = live;
-    els.openSites.textContent = 'Sites (' + state.count + ')';
-    if (refreshYouTube) refreshYouTube();
-  }
-
-  function requestEnable() {
-    var pattern = state.pattern;
-    if (!pattern) {
-      els.siteEnabled.checked = false;
+  async function push(message) {
+    if (sending) {
+      queued = message;
       return;
     }
-    var scope = state.scope;
-    var host = hostLabel(pattern);
-    var tabId = state.tabId;
-    try {
-      /* first call in the handler: no await may precede it. Pre-seeded sites
-         already hold the permission, so this resolves true without a prompt. */
-      chrome.permissions.request({ origins: [pattern] }, function (granted) {
-        if (chrome.runtime.lastError || !granted) {
-          els.siteEnabled.checked = false;
-          return;
-        }
-        sendMessage({
-          type: 'VTX_ENABLE_SITE',
-          pattern: pattern,
-          host: host,
-          scope: scope,
-          tabId: tabId
-        }).then(function (res) {
-          if (!res || !res.ok) {
-            els.siteEnabled.checked = false;
-            return;
-          }
-          state.once = false;
-          return loadSites().then(render);
-        });
-      });
-    } catch (e) {
-      els.siteEnabled.checked = false;
-    }
-  }
-
-  function requestDisable() {
-    var pattern = state.activePattern || state.pattern;
-    if (!pattern) {
-      render();
+    sending = true;
+    const info = await chrome.tabs.sendMessage(state.tabId, { type: 'VTX_FRAME', ...message }, { frameId }).catch(() => null);
+    sending = false;
+    if (queued) {
+      const next = queued;
+      queued = null;
+      push(next);
       return;
     }
-    sendMessage({ type: 'VTX_DISABLE_SITE', pattern: pattern }).then(function (res) {
-      if (!res || !res.ok) {
-        els.siteEnabled.checked = true;
-        return;
-      }
-      return loadSites().then(render);
-    });
-  }
-
-  function enableOnce() {
-    if (state.tabId === null) return;
-    sendMessage({ type: 'VTX_INJECT_ONCE', tabId: state.tabId }).then(function (res) {
-      if (!res || !res.ok) return;
-      state.once = true;
-      render();
-    });
-  }
-
-  function watchSites() {
-    try {
-      chrome.storage.onChanged.addListener(function (changes, area) {
-        if (area !== 'local' || !changes || !changes.sites) return;
-        loadSites().then(render);
-      });
-    } catch (e) {
-      /* storage events unavailable */
+    if (info && !drag) {
+      frame = info;
+      drawFrame();
     }
   }
 
-  /* ---------- features ---------- */
+  function setView(change) {
+    if (!frame) return;
+    frame = { ...frame, ...change };
+    frame.scale = Math.min(VTX.constants.ZOOM_MAX, Math.max(VTX.constants.ZOOM_MIN, frame.scale));
+    if (Math.abs(frame.scale - 1) < 0.01) frame.scale = 1;
+    drawFrame();
+    push({ view: { scale: frame.scale, x: frame.x, y: frame.y } });
+  }
 
-  function wireYouTubeLimits() {
-    const api = VTX.youtubePrefs;
-    if (!api.isYouTubeHost(state.hostname)) return;
-    const section = document.getElementById('youtubeLimits');
-    const time = document.getElementById('youtubeTime');
-    const shorts = document.getElementById('youtubeShorts');
-    let prefs = null;
-    let revision = 0;
-    let midnightTimer = null;
+  function zoomBy(factor) {
+    if (frame) setView({ scale: frame.scale * factor });
+  }
 
-    refreshYouTube = async function (ledger) {
-      if (!prefs) return;
-      const current = ++revision;
-      clearTimeout(midnightTimer);
-      section.hidden = false;
-      if (!state.enabled && !state.once) {
-        time.textContent = 'Enable VideoTune on this site to use limits.';
-        shorts.textContent = '';
-        return;
-      }
-      shorts.textContent = prefs.blockShorts ? 'Shorts blocked' : 'Shorts allowed';
-      if (!prefs.dailyMinutes) {
-        time.textContent = 'No daily watch limit';
-        return;
-      }
-      const snapshot = ledger && ledger.dayStartMs <= Date.now() && Date.now() < ledger.nextResetMs
-        ? ledger
-        : await sendMessage({ type: 'VTX_YT_USAGE' });
-      if (current !== revision) return;
-      if (!snapshot || !Number.isFinite(snapshot.usedMs)) {
-        time.textContent = 'Watch time unavailable';
-        return;
-      }
-      const left = Math.ceil(prefs.dailyMinutes - snapshot.usedMs / 60000);
-      time.textContent = left <= 0 ? 'Daily limit reached' : 'About ' + left + ' min left today';
-      if (snapshot.nextResetMs > Date.now()) {
-        midnightTimer = setTimeout(refreshYouTube, snapshot.nextResetMs - Date.now());
-      }
-    };
-    function update(next) {
-      prefs = next;
-      refreshYouTube();
+  function resetView() {
+    if (!frame) return;
+    frame = { ...frame, scale: 1, x: 0, y: 0 };
+    drawFrame();
+    push({ reset: true });
+  }
+
+  function wirePad() {
+    const pad = $('pad');
+    pad.addEventListener('pointerdown', function (e) {
+      if (!frame || e.button !== 0) return;
+      pad.setPointerCapture(e.pointerId);
+      drag = { x: e.clientX, y: e.clientY, startX: frame.x, startY: frame.y };
+    });
+    pad.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      setView({ x: drag.startX + (e.clientX - drag.x) / frameScale, y: drag.startY + (e.clientY - drag.y) / frameScale });
+    });
+    for (const type of ['pointerup', 'pointercancel']) pad.addEventListener(type, function () { drag = null; });
+    pad.addEventListener('dblclick', resetView);
+    pad.addEventListener('wheel', function (e) {
+      if (!frame) return;
+      e.preventDefault();
+      zoomBy(Math.exp(-e.deltaY / 400));
+    }, { passive: false });
+    pad.addEventListener('keydown', function (e) {
+      const step = e.shiftKey ? 100 : 25;
+      const moves = { ArrowUp: [0, -step], ArrowDown: [0, step], ArrowLeft: [-step, 0], ArrowRight: [step, 0] };
+      if (moves[e.key] && frame) setView({ x: frame.x + moves[e.key][0], y: frame.y + moves[e.key][1] });
+      else if (e.key === '+' || e.key === '=') zoomBy(1.1);
+      else if (e.key === '-') zoomBy(1 / 1.1);
+      else if (e.key === '0') resetView();
+      else return;
+      e.preventDefault();
+    });
+    $('zoomIn').addEventListener('click', () => zoomBy(1.1));
+    $('zoomOut').addEventListener('click', () => zoomBy(1 / 1.1));
+    $('resetView').addEventListener('click', resetView);
+  }
+
+  function renderHint(keybinds) {
+    const hint = $('padHelp');
+    hint.textContent = 'Drag or scroll above, or press';
+    for (const [action, name] of [['moveUp', 'Move up'], ['zoomIn', 'Zoom in'], ['reset', 'Reset framing']]) {
+      const key = el('kbd', '', comboLabel(keybinds[action]));
+      key.title = name;
+      hint.append(key);
     }
-    api.onChange(update);
-    api.read().then(function (initial) {
-      if (!prefs) update(initial);
-    }, function () {
-      if (prefs) return;
-      section.hidden = false;
-      time.textContent = 'YouTube limits unavailable';
-    });
-    chrome.storage.local.onChanged.addListener(function (changes) {
-      if (changes.youtubeUsage && prefs && prefs.dailyMinutes) refreshYouTube(changes.youtubeUsage.newValue);
-    });
   }
 
-  function renderKeys(keybinds) {
-    els.keys.textContent = '';
-    ACTIONS.forEach(function (entry) {
-      var li = document.createElement('li');
-      var name = document.createElement('span');
-      name.textContent = entry[1];
-      var kbd = document.createElement('span');
-      kbd.className = 'kbd';
-      kbd.textContent = comboLabel(keybinds && keybinds[entry[0]]);
-      li.appendChild(name);
-      li.appendChild(kbd);
-      els.keys.appendChild(li);
-    });
+  // --------------------------------------------------------------- features --
+
+  let writing = false;
+
+  async function refreshSettings() {
+    const effective = await VTX.settings.effective(state.hostname);
+    $('autoAlign').checked = !!effective.autoAlign;
+    $('cursorHide').checked = !!effective.cursorHide;
+    renderHint(effective.keybinds);
   }
 
-  function refresh() {
-    if (!state.hostname) return Promise.resolve();
-    return VTX.settings.effective(state.hostname).then(function (eff) {
-      els.autoAlign.checked = !!eff.autoAlign;
-      els.cursorHide.checked = !!eff.cursorHide;
-      renderKeys(eff.keybinds);
-      els.main.hidden = false;
-      els.empty.hidden = true;
-    }).catch(function () {
-      showUnsupported('Settings unavailable');
-    });
-  }
-
-  function bindToggle(input, key) {
-    input.addEventListener('change', function () {
-      if (!state.hostname) return;
-      var patch = {};
-      patch[key] = input.checked;
+  function bindToggle(id) {
+    const input = $(id);
+    input.addEventListener('change', async function () {
       writing = true;
-      VTX.settings.setDomain(state.hostname, patch).then(function (ok) {
-        if (ok === false) input.checked = !input.checked;
-        writing = false;
-      });
+      const saved = await VTX.settings.setDomain(state.hostname, { [id]: input.checked });
+      if (saved === false) input.checked = !input.checked;
+      writing = false;
     });
   }
 
-  els.siteEnabled.addEventListener('change', function () {
-    if (els.siteEnabled.checked) requestEnable();
-    else requestDisable();
-  });
-
-  els.enableOnce.addEventListener('click', enableOnce);
-
-  els.openSites.addEventListener('click', function () {
-    try {
-      chrome.runtime.openOptionsPage();
-      window.close();
-    } catch (e) {
-      /* ignore */
-    }
-  });
-
-  els.openOptions.addEventListener('click', function () {
-    try {
-      chrome.runtime.openOptionsPage();
-      window.close();
-    } catch (e) {
-      /* ignore */
-    }
-  });
-
-  /* ---------- display profile ---------- */
-
-  var recalcLabelTimer = 0;
-
-  function measureFromTab() {
-    return new Promise(function (resolve) {
-      if (state.tabId == null) return resolve(null);
-      try {
-        chrome.tabs.sendMessage(state.tabId, { type: 'VTX_DISPLAY_MEASURE' }, function (res) {
-          if (chrome.runtime.lastError) return resolve(null);
-          resolve(res && res.ok && res.display ? res.display : null);
-        });
-      } catch (e) {
-        resolve(null);
-      }
-    });
-  }
+  // ---------------------------------------------------------------- display --
 
   function renderDisplay(profile) {
-    if (!VTX.displays || !els.displaySize) return;
-    var d = profile || VTX.displays.current();
-    els.displaySize.textContent = VTX.displays.sizeLabel(d);
-    if (els.displayMeta) els.displayMeta.textContent = VTX.displays.metaLabel(d);
+    $('displaySize').textContent = 'This display: ' + VTX.displays.sizeLabel(profile);
+    $('displayMeta').textContent = profile.topInset > 0 ? '(' + profile.topInset + ' px top inset)' : '';
   }
 
-  function refreshDisplay() {
-    if (!VTX.displays) return Promise.resolve();
-    return VTX.displays.ensure().then(function (d) {
-      renderDisplay(d);
-      return d;
-    }).catch(function () {
-      renderDisplay(VTX.displays.measure());
-    });
-  }
-
-  function recalcDisplay() {
-    if (!VTX.displays || !els.recalcDisplay) return;
-    els.recalcDisplay.disabled = true;
-    var pop = VTX.displays.measure();
-    measureFromTab().then(function (tabSnap) {
-      var snap = VTX.displays.prefer(tabSnap, pop) || pop;
-      return VTX.displays.upsert(snap, true);
-    }).then(function (d) {
-      renderDisplay(d);
-      els.recalcDisplay.textContent = 'Saved';
-      if (recalcLabelTimer) clearTimeout(recalcLabelTimer);
-      recalcLabelTimer = setTimeout(function () {
-        els.recalcDisplay.textContent = 'Recalc';
-        els.recalcDisplay.disabled = false;
-      }, 900);
-    }).catch(function () {
-      els.recalcDisplay.disabled = false;
-    });
-  }
-
-  if (els.recalcDisplay) {
-    els.recalcDisplay.addEventListener('click', recalcDisplay);
-  }
-
-  function start() {
-    if (!VTX.settings) {
-      showUnsupported('Settings unavailable');
-      return;
+  async function recalcDisplay() {
+    const button = $('recalcDisplay');
+    button.disabled = true;
+    const popup = VTX.displays.measure();
+    const reply = await chrome.tabs.sendMessage(state.tabId, { type: 'VTX_DISPLAY_MEASURE' }).catch(() => null);
+    const tab = reply && reply.ok && reply.display ? reply.display : null;
+    try {
+      renderDisplay(await VTX.displays.upsert(VTX.displays.prefer(tab, popup) || popup, true));
+      button.textContent = 'Saved';
+    } catch (e) {
+      button.textContent = 'Try again';
     }
-    bindToggle(els.autoAlign, 'autoAlign');
-    bindToggle(els.cursorHide, 'cursorHide');
+    setTimeout(function () {
+      button.textContent = 'Remeasure';
+      button.disabled = false;
+    }, 1200);
+  }
 
-    activeTabHostname().then(function (info) {
-      if (!info || !isHttpUrl(info.url)) {
-        showUnsupported('No controllable page');
-        return;
-      }
-      state.hostname = info.hostname;
-      state.url = info.url;
-      state.tabId = info.tabId;
-      state.pattern = derivePattern(state.scope);
-      if (!state.pattern) {
-        showUnsupported('No controllable page');
-        return;
-      }
-      els.host.textContent = state.hostname;
-      els.host.title = state.hostname;
-      wireYouTubeLimits();
-      render();
-      loadSites().then(render);
-      refresh();
-      refreshDisplay();
-      watchSites();
-      try {
-        VTX.settings.onChange(function () {
-          if (!writing) refresh();
-        });
-      } catch (e) {
-        /* ignore */
-      }
+  // ------------------------------------------------------------------ start --
+
+  async function start() {
+    brandMark($('brand'));
+    $('openOptions').addEventListener('click', function () {
+      chrome.runtime.openOptionsPage();
+      window.close();
+    });
+
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const url = tab && tab.url;
+    state.pattern = url ? VTX.sites.derivePattern(url) : null;
+    if (!state.pattern || !/^https?:/.test(url)) return showEmpty();
+    state.url = url;
+    state.hostname = new URL(url).hostname;
+    state.tabId = tab.id;
+
+    $('siteEnabled').addEventListener('change', function () {
+      if ($('siteEnabled').checked) enable();
+      else disable();
+    });
+    $('enableSite').addEventListener('click', enable);
+    $('enableOnce').addEventListener('click', enableOnce);
+    $('recalcDisplay').addEventListener('click', recalcDisplay);
+    bindToggle('autoAlign');
+    bindToggle('cursorHide');
+    wirePad();
+
+    try {
+      await refreshSettings();
+    } catch (e) {
+      return showEmpty('Settings unavailable', 'Close this and open VideoTune again.');
+    }
+    await loadSites();
+    wireTime();
+    VTX.displays.ensure().then(renderDisplay, () => renderDisplay(VTX.displays.measure()));
+    chrome.storage.local.onChanged.addListener(function (changes) {
+      if (changes.sites) loadSites();
+    });
+    VTX.settings.onChange(function () {
+      if (!writing) refreshSettings();
     });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start);
-  } else {
-    start();
-  }
+  start();
 })();

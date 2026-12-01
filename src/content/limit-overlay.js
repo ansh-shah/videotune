@@ -47,6 +47,7 @@
     .pill, .toast { box-sizing:border-box; background:rgba(13,32,36,.86); color:#eff6f1;
       border:1px solid rgba(140,190,193,.28); font-variant-numeric:tabular-nums; }
     .pill { display:flex; align-items:center; gap:8px; padding:6px 12px 6px 10px; border-radius:999px; }
+    .stack:has(.toast:not([hidden])) .pill { display:none; }
     .pill::before { content:""; width:8px; height:8px; border-radius:50%; background:#f2c230; }
     .pill.low::before { background:#ff7a66; }
     .toast { max-width:min(300px, 70vw); padding:12px 16px; border-radius:14px; font-size:14px;

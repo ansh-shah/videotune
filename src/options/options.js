@@ -1,613 +1,295 @@
 (function () {
   'use strict';
 
-  var VTX = globalThis.VTX || {};
+  const VTX = globalThis.VTX;
+  const { ACTIONS, comboLabel, sendMessage, el, brandMark } = VTX.ui;
+  const $ = id => document.getElementById(id);
 
-  var ACTIONS = [
-    ['moveUp', 'Move up'],
-    ['moveDown', 'Move down'],
-    ['moveLeft', 'Move left'],
-    ['moveRight', 'Move right'],
-    ['zoomIn', 'Zoom in'],
-    ['zoomOut', 'Zoom out'],
-    ['reset', 'Reset transform'],
-    ['toggleAutoAlign', 'Toggle auto align'],
-    ['hideCursorNow', 'Hide cursor now']
-  ];
-
-  var NUMBERS = [
-    { id: 'cursorIdleMs', min: 500, max: 10000, step: 100, int: true },
-    { id: 'zoomStep', min: 0.02, max: 0.5, step: 0.01, int: false },
-    { id: 'moveStepPx', min: 5, max: 200, step: 1, int: true }
-  ];
-
-  var BOOLEANS = ['cursorHideDefault', 'autoAlignDefault'];
-
-  var MODIFIER_CODES = {
-    ShiftLeft: 1, ShiftRight: 1,
-    ControlLeft: 1, ControlRight: 1,
-    AltLeft: 1, AltRight: 1,
-    MetaLeft: 1, MetaRight: 1,
-    CapsLock: 1
+  const SLIDERS = {
+    zoomStep: { read: v => v / 100, show: v => Math.round(v * 100), label: v => Math.round(v * 100) + '%' },
+    moveStepPx: { read: v => v, show: v => v, label: v => v + ' px' },
+    cursorIdleMs: { read: v => v, show: v => v, label: v => v / 1000 + ' s' }
   };
+  const SWITCHES = ['cursorHideDefault', 'autoAlignDefault'];
+  const MODIFIERS = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'CapsLock']);
 
-  var CODE_SYMBOLS = {
-    ArrowUp: '↑',
-    ArrowDown: '↓',
-    ArrowLeft: '←',
-    ArrowRight: '→',
-    Equal: '=',
-    Minus: '−',
-    Space: '␣',
-    Enter: '⏎',
-    Backspace: '⌫',
-    Tab: '⇥'
-  };
+  const state = { global: null, domains: {}, sites: {} };
+  let recording = null; // { action, button }
+  let writing = 0;
+  let toastTimer = null;
 
-  function codeLabel(code) {
-    if (!code) return '?';
-    if (CODE_SYMBOLS[code]) return CODE_SYMBOLS[code];
-    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
-    if (/^Numpad/.test(code)) return code.slice(6);
-    return code;
+  function flash(text) {
+    const toast = $('toast');
+    toast.textContent = text || 'Saved';
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 1400);
   }
 
-  function comboLabel(combo) {
-    if (!combo || !combo.code) return '—';
-    var parts = [];
-    if (combo.ctrl) parts.push('⌃');
-    if (combo.alt) parts.push('⌥');
-    if (combo.shift) parts.push('⇧');
-    if (combo.meta) parts.push('⌘');
-    parts.push(codeLabel(combo.code));
-    return parts.join('');
-  }
-
-  var toastEl = document.getElementById('toast');
-  var keybindsEl = document.getElementById('keybinds');
-  var domainsEl = document.getElementById('domains');
-  var siteListEl = document.getElementById('siteList');
-  var resetKeysBtn = document.getElementById('resetKeys');
-  var displayListEl = document.getElementById('displayList');
-  var recalcDisplayBtn = document.getElementById('recalcDisplay');
-
-  var state = { global: null, domains: {}, sites: {} };
-  var recording = null; // { action, row, kbd }
-  var toastTimer = null;
-  var writing = 0;
-
-  function flashSaved() {
-    if (!toastEl) return;
-    toastEl.hidden = false;
-    toastEl.classList.add('show');
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () {
-      toastEl.classList.remove('show');
-    }, 1100);
-  }
-
-  function saveGlobal(patch) {
+  async function saveGlobal(patch) {
     writing++;
-    return VTX.settings.setGlobal(patch).then(function () {
-      Object.keys(patch).forEach(function (k) { state.global[k] = patch[k]; });
-      flashSaved();
-    }).catch(function () {
-      /* ignore */
-    }).then(function () {
-      writing--;
-    });
+    const saved = await VTX.settings.setGlobal(patch);
+    writing--;
+    if (saved === false) {
+      flash('Couldn\'t save. Try again.');
+      await load();
+      return;
+    }
+    Object.assign(state.global, patch);
+    flash();
   }
 
-  function wireYouTubeLimits() {
-    const prefs = VTX.youtubePrefs;
-    const enabled = document.getElementById('dailyLimitEnabled');
-    const minutes = document.getElementById('dailyLimitMinutes');
-    const shorts = document.getElementById('blockShorts');
-    const error = document.getElementById('limitError');
-    let saved = null;
-
-    function render(next) {
-      if (!saved || next.dailyMinutes !== saved.dailyMinutes) {
-        enabled.checked = next.dailyMinutes > 0;
-        minutes.disabled = !enabled.checked;
-        if (enabled.checked) minutes.value = String(next.dailyMinutes);
-      }
-      shorts.checked = next.blockShorts;
-      enabled.disabled = false;
-      shorts.disabled = false;
-      saved = next;
-    }
-
-    function showError(message) {
-      error.textContent = message;
-      error.hidden = false;
-    }
-
-    async function save(operation) {
-      error.hidden = true;
-      try {
-        await operation;
-        flashSaved();
-      } catch (e) {
-        const previous = saved;
-        saved = null;
-        render(previous);
-        showError("Couldn't save this change. Try again.");
-      }
-    }
-
-    enabled.addEventListener('change', function () {
-      if (!minutes.validity.valid || !minutes.value) minutes.value = String(saved.dailyMinutes || 30);
-      minutes.disabled = !enabled.checked;
-      save(prefs.setDailyMinutes(enabled.checked ? minutes.valueAsNumber : 0));
-    });
-    minutes.addEventListener('change', function () {
-      if (!minutes.validity.valid) {
-        minutes.value = String(saved.dailyMinutes || 30);
-        showError('Enter a whole number of minutes from 1 to 1440.');
-        return;
-      }
-      save(prefs.setDailyMinutes(minutes.valueAsNumber));
-    });
-    shorts.addEventListener('change', function () {
-      save(prefs.setBlockShorts(shorts.checked));
-    });
-    prefs.onChange(render);
-    prefs.read().then(function (initial) {
-      if (!saved) render(initial);
-    }, function () {
-      if (!saved) showError("Couldn't load your YouTube limits. Reopen Options to try again.");
-    });
-  }
-
-  /* ---------- defaults ---------- */
+  // --------------------------------------------------------------- defaults --
 
   function renderDefaults() {
-    BOOLEANS.forEach(function (id) {
-      var el = document.getElementById(id);
-      if (el && document.activeElement !== el) el.checked = !!state.global[id];
-    });
-    NUMBERS.forEach(function (spec) {
-      var el = document.getElementById(spec.id);
-      if (el && document.activeElement !== el) el.value = String(state.global[spec.id]);
-    });
+    for (const id of SWITCHES) $(id).checked = !!state.global[id];
+    for (const id in SLIDERS) {
+      if (document.activeElement !== $(id)) $(id).value = SLIDERS[id].show(state.global[id]);
+      paintSlider(id, state.global[id]);
+    }
   }
 
-  function clamp(n, min, max) {
-    return n < min ? min : (n > max ? max : n);
+  function paintSlider(id, value) {
+    const input = $(id);
+    input.style.setProperty('--fill', 100 * (input.value - input.min) / (input.max - input.min) + '%');
+    input.nextElementSibling.textContent = SLIDERS[id].label(value);
+    input.setAttribute('aria-valuetext', SLIDERS[id].label(value));
   }
 
   function wireDefaults() {
-    BOOLEANS.forEach(function (id) {
-      var el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener('change', function () {
-        var patch = {};
-        patch[id] = el.checked;
-        saveGlobal(patch);
-      });
-    });
-
-    NUMBERS.forEach(function (spec) {
-      var el = document.getElementById(spec.id);
-      if (!el) return;
-      el.addEventListener('change', function () {
-        var raw = parseFloat(el.value);
-        if (!isFinite(raw)) {
-          el.value = String(state.global[spec.id]);
-          return;
-        }
-        var value = clamp(raw, spec.min, spec.max);
-        if (spec.int) value = Math.round(value);
-        else value = Math.round(value * 100) / 100;
-        el.value = String(value);
-        if (value === state.global[spec.id]) return;
-        var patch = {};
-        patch[spec.id] = value;
-        saveGlobal(patch);
-      });
-    });
+    for (const id of SWITCHES) $(id).addEventListener('change', () => saveGlobal({ [id]: $(id).checked }));
+    for (const id in SLIDERS) {
+      const read = () => SLIDERS[id].read(Number($(id).value));
+      $(id).addEventListener('input', () => paintSlider(id, read()));
+      $(id).addEventListener('change', () => saveGlobal({ [id]: read() }));
+    }
   }
 
-  /* ---------- keybinds ---------- */
+  // -------------------------------------------------------------- shortcuts --
+
+  function sameCombo(a, b) {
+    return a.code === b.code && !!a.alt === !!b.alt && !!a.shift === !!b.shift && !!a.ctrl === !!b.ctrl && !!a.meta === !!b.meta;
+  }
+
+  function keyError(text) {
+    $('keyError').textContent = text;
+    $('keyError').hidden = !text;
+  }
 
   function stopRecording() {
     if (!recording) return;
-    recording.row.classList.remove('recording');
-    recording.kbd.textContent = comboLabel(state.global.keybinds[recording.action]);
-    recording.btn.textContent = 'Change';
+    recording.button.classList.remove('recording');
+    recording.button.textContent = comboLabel(state.global.keybinds[recording.action]);
     recording = null;
   }
 
   function renderKeybinds() {
     if (recording) return; // don't yank the row out from under the user
-    keybindsEl.textContent = '';
-    var keybinds = state.global.keybinds || {};
-
-    ACTIONS.forEach(function (entry) {
-      var action = entry[0];
-      var row = document.createElement('div');
-      row.className = 'kb-row';
-
-      var name = document.createElement('span');
-      name.className = 'kb-name';
-      name.textContent = entry[1];
-
-      var kbd = document.createElement('span');
-      kbd.className = 'kbd';
-      kbd.textContent = comboLabel(keybinds[action]);
-
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn';
-      btn.textContent = 'Change';
-      btn.addEventListener('click', function () {
-        if (recording && recording.action === action) {
-          stopRecording();
-          return;
-        }
+    const list = $('keybinds');
+    list.textContent = '';
+    for (const [action, name] of ACTIONS) {
+      const row = el('div', 'key');
+      const button = el('button', '', comboLabel(state.global.keybinds[action]));
+      button.type = 'button';
+      button.setAttribute('aria-label', name + ', change shortcut');
+      button.addEventListener('click', function () {
+        const again = recording && recording.action === action;
         stopRecording();
-        recording = { action: action, row: row, kbd: kbd, btn: btn };
-        row.classList.add('recording');
-        kbd.textContent = 'press keys…';
-        btn.textContent = 'Cancel';
+        if (again) return;
+        keyError('');
+        recording = { action, button };
+        button.classList.add('recording');
+        button.textContent = 'Press keys';
       });
-
-      row.appendChild(name);
-      row.appendChild(kbd);
-      row.appendChild(btn);
-      keybindsEl.appendChild(row);
-    });
+      button.addEventListener('blur', function () {
+        if (recording && recording.button === button) stopRecording();
+      });
+      row.append(el('span', '', name), button);
+      list.append(row);
+    }
   }
 
-  function onRecordKeydown(e) {
+  function onKeydown(e) {
     if (!recording) return;
     e.preventDefault();
     e.stopPropagation();
-
-    if (e.code === 'Escape') {
+    if (e.code === 'Escape') return stopRecording();
+    if (MODIFIERS.has(e.code)) return; // bare modifier: keep waiting
+    const combo = { code: e.code, alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey };
+    const { action } = recording;
+    const taken = ACTIONS.find(([other]) => other !== action && sameCombo(state.global.keybinds[other], combo));
+    if (taken) {
+      keyError(comboLabel(combo) + ' is already used for "' + taken[1] + '".');
       stopRecording();
       return;
     }
-    if (MODIFIER_CODES[e.code]) return; // bare modifier: keep waiting
-
-    var action = recording.action;
-    var combo = {
-      code: e.code,
-      alt: !!e.altKey,
-      shift: !!e.shiftKey,
-      ctrl: !!e.ctrlKey,
-      meta: !!e.metaKey
-    };
-
-    var next = {};
-    Object.keys(state.global.keybinds || {}).forEach(function (k) {
-      next[k] = state.global.keybinds[k];
-    });
-    next[action] = combo;
-
+    const keybinds = { ...state.global.keybinds, [action]: combo };
+    state.global.keybinds = keybinds;
     stopRecording();
-    state.global.keybinds = next;
-    saveGlobal({ keybinds: next }).then(renderKeybinds);
-    renderKeybinds();
+    saveGlobal({ keybinds });
   }
 
   function wireKeybinds() {
-    window.addEventListener('keydown', onRecordKeydown, true);
-    if (resetKeysBtn) {
-      resetKeysBtn.addEventListener('click', function () {
-        stopRecording();
-        var defaults = {};
-        var src = (VTX.constants && VTX.constants.DEFAULT_KEYBINDS) || {};
-        Object.keys(src).forEach(function (k) {
-          var c = src[k];
-          defaults[k] = {
-            code: c.code, alt: !!c.alt, shift: !!c.shift, ctrl: !!c.ctrl, meta: !!c.meta
-          };
-        });
-        state.global.keybinds = defaults;
-        renderKeybinds();
-        saveGlobal({ keybinds: defaults });
-      });
-    }
-  }
-
-  /* ---------- enabled sites ---------- */
-
-  function sendMessage(msg) {
-    return new Promise(function (resolve) {
-      try {
-        chrome.runtime.sendMessage(msg, function (res) {
-          if (chrome.runtime.lastError) return resolve(null);
-          resolve(res || null);
-        });
-      } catch (e) {
-        resolve(null);
-      }
+    window.addEventListener('keydown', onKeydown, true);
+    $('resetKeys').addEventListener('click', function () {
+      stopRecording();
+      keyError('');
+      const keybinds = structuredClone(VTX.constants.DEFAULT_KEYBINDS);
+      state.global.keybinds = keybinds;
+      renderKeybinds();
+      saveGlobal({ keybinds });
     });
   }
 
-  function plainTag(label) {
-    var el = document.createElement('span');
-    el.className = 'tag';
-    el.textContent = label;
-    return el;
+  // ------------------------------------------------------------------ lists --
+
+  function item(name, title, tags, button) {
+    const row = el('div', 'item');
+    const label = el('span', 'name', name);
+    label.title = title;
+    row.append(label, ...tags, button);
+    return row;
   }
 
-  function siteHost(pattern, entry) {
-    if (entry && entry.host) return entry.host;
-    if (VTX.sites && typeof VTX.sites.hostOf === 'function') {
-      try {
-        var host = VTX.sites.hostOf(pattern);
-        if (host) return host;
-      } catch (e) {
-        /* fall through to the raw pattern */
-      }
-    }
-    return pattern;
-  }
-
-  function renderSites() {
-    if (!siteListEl) return;
-    siteListEl.textContent = '';
-    var patterns = Object.keys(state.sites || {}).sort(function (a, b) {
-      return siteHost(a, state.sites[a]).localeCompare(siteHost(b, state.sites[b]));
+  function removeButton(text, name, run) {
+    const button = el('button', 'btn danger', text);
+    button.type = 'button';
+    button.setAttribute('aria-label', text + ' ' + name);
+    button.addEventListener('click', async function () {
+      button.disabled = true;
+      await run(button);
+      button.disabled = false;
     });
-
-    if (!patterns.length) {
-      var empty = document.createElement('p');
-      empty.className = 'empty';
-      empty.textContent = 'No sites enabled yet.';
-      siteListEl.appendChild(empty);
-      return;
-    }
-
-    patterns.forEach(function (pattern) {
-      var entry = state.sites[pattern] || {};
-      var row = document.createElement('div');
-      row.className = 'dom-row';
-
-      var name = document.createElement('span');
-      name.className = 'dom-host';
-      name.textContent = siteHost(pattern, entry);
-      name.title = pattern;
-
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn danger';
-      btn.textContent = entry.required ? 'Built-in' : 'Remove';
-      btn.disabled = !!entry.required;
-      btn.addEventListener('click', function () {
-        btn.disabled = true;
-        sendMessage({ type: 'VTX_DISABLE_SITE', pattern: pattern }).then(function (res) {
-          btn.disabled = false;
-          if (!res || !res.ok) return;
-          delete state.sites[pattern];
-          renderSites();
-          flashSaved();
-        });
-      });
-
-      row.appendChild(name);
-      if (entry.scope === 'host') row.appendChild(plainTag('this host only'));
-      if (entry.required) row.appendChild(plainTag('built-in'));
-      row.appendChild(btn);
-      siteListEl.appendChild(row);
-    });
+    return button;
   }
 
-  function loadSites() {
-    return sendMessage({ type: 'VTX_LIST_SITES' }).then(function (res) {
-      state.sites = (res && res.sites) || {};
-      renderSites();
-    });
+  function fill(id, rows, emptyText) {
+    const list = $(id);
+    list.textContent = '';
+    if (rows.length) list.append(...rows);
+    else list.append(el('p', 'none', emptyText));
   }
 
-  function watchSites() {
-    try {
-      chrome.storage.onChanged.addListener(function (changes, area) {
-        if (area !== 'local' || !changes || !changes.sites) return;
-        loadSites();
-      });
-    } catch (e) {
-      /* storage events unavailable */
+  function siteHost(pattern) {
+    return (state.sites[pattern] && state.sites[pattern].host) || VTX.sites.hostOf(pattern);
+  }
+
+  async function removeSite(pattern, button) {
+    const reply = await sendMessage({ type: 'VTX_DISABLE_SITE', pattern });
+    if (reply && reply.ok) {
+      flash();
+      await loadSites();
+    } else if (reply && reply.reason === 'locked') {
+      button.textContent = 'Locked with your limits';
+    } else {
+      button.textContent = 'Try again';
     }
   }
 
-  /* ---------- per-site ---------- */
+  async function loadSites() {
+    const reply = await sendMessage({ type: 'VTX_LIST_SITES' });
+    state.sites = (reply && reply.sites) || {};
+    const patterns = Object.keys(state.sites).sort((a, b) => siteHost(a).localeCompare(siteHost(b)));
+    fill('siteList', patterns.map(function (pattern) {
+      const entry = state.sites[pattern];
+      const tags = [];
+      if (entry.required) tags.push(el('span', 'tag', 'Built in'));
+      else if (entry.scope === 'domain') tags.push(el('span', 'tag', 'Whole domain'));
+      return item(siteHost(pattern), pattern, tags,
+        removeButton('Turn off', siteHost(pattern), button => removeSite(pattern, button)));
+    }), 'VideoTune is off everywhere. Open a page with a video and turn it on from the popup.');
+  }
 
-  function tag(label, value) {
-    var el = document.createElement('span');
-    var text;
-    if (value === true) { el.className = 'tag on'; text = label + ': on'; }
-    else if (value === false) { el.className = 'tag off'; text = label + ': off'; }
-    else { el.className = 'tag'; text = label + ': default'; }
-    el.textContent = text;
-    return el;
+  function overrideTag(label, value) {
+    return el('span', value ? 'tag on' : 'tag', label + (value ? ' on' : ' off'));
   }
 
   function renderDomains() {
-    domainsEl.textContent = '';
-    var hosts = Object.keys(state.domains || {}).sort();
-
-    if (!hosts.length) {
-      var empty = document.createElement('p');
-      empty.className = 'empty';
-      empty.textContent = 'No per-site overrides yet.';
-      domainsEl.appendChild(empty);
-      return;
-    }
-
-    hosts.forEach(function (host) {
-      var entry = state.domains[host] || {};
-      var row = document.createElement('div');
-      row.className = 'dom-row';
-
-      var name = document.createElement('span');
-      name.className = 'dom-host';
-      name.textContent = host;
-      name.title = host;
-
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn danger';
-      btn.textContent = 'Remove';
-      btn.addEventListener('click', function () {
+    const hosts = Object.keys(state.domains).sort();
+    fill('domains', hosts.map(function (host) {
+      const entry = state.domains[host];
+      const tags = [];
+      if (typeof entry.autoAlign === 'boolean') tags.push(overrideTag('Align', entry.autoAlign));
+      if (typeof entry.cursorHide === 'boolean') tags.push(overrideTag('Hide cursor', entry.cursorHide));
+      return item(host, host, tags, removeButton('Use defaults', host, async function () {
         writing++;
-        VTX.settings.clearDomain(host).then(function () {
-          delete state.domains[host];
-          renderDomains();
-          flashSaved();
-        }).catch(function () {
-          /* ignore */
-        }).then(function () {
-          writing--;
-        });
-      });
-
-      row.appendChild(name);
-      row.appendChild(tag('auto align', entry.autoAlign));
-      row.appendChild(tag('cursor hide', entry.cursorHide));
-      row.appendChild(btn);
-      domainsEl.appendChild(row);
-    });
+        await VTX.settings.clearDomain(host);
+        writing--;
+        delete state.domains[host];
+        renderDomains();
+        flash();
+      }));
+    }), 'Every site uses the defaults.');
   }
 
-  /* ---------- displays ---------- */
+  async function loadDisplays() {
+    await VTX.displays.ensure();
+    const list = await VTX.displays.list();
+    const current = VTX.displays.current();
+    fill('displayList', list.map(function (d) {
+      const tags = [];
+      if (current && d.id === current.id) tags.push(el('span', 'tag on', 'This display'));
+      tags.push(el('span', 'tag', (d.pxWidth || '?') + ' × ' + (d.pxHeight || '?') + ' px at ' + (d.dpr || '?') + '×'));
+      tags.push(el('span', 'tag', d.topInset > 0 ? d.topInset + ' px top inset' : 'No top inset'));
+      return item(VTX.displays.sizeLabel(d), d.id, tags, removeButton('Remove', 'display ' + VTX.displays.sizeLabel(d), async function () {
+        await VTX.displays.remove(d.id);
+        await loadDisplays();
+        flash();
+      }));
+    }), 'No displays saved yet. Open the popup on a video page to add this one.');
+  }
 
-  function renderDisplays(list) {
-    if (!displayListEl || !VTX.displays) return;
-    displayListEl.textContent = '';
-    var currentId = '';
-    try {
-      currentId = (VTX.displays.current() || {}).id || '';
-    } catch (e) {
-      currentId = '';
+  // ------------------------------------------------------------------- page --
+
+  function wireNav() {
+    const links = Array.from(document.querySelectorAll('.side nav a'));
+    const sections = links.map(a => document.querySelector(a.getAttribute('href')));
+    function mark() {
+      let index = 0;
+      sections.forEach(function (section, i) {
+        if (section.getBoundingClientRect().top < innerHeight * 0.35) index = i;
+      });
+      if (scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 4) index = sections.length - 1;
+      links.forEach((a, i) => i === index ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current'));
     }
-
-    if (!list || !list.length) {
-      var empty = document.createElement('p');
-      empty.className = 'empty';
-      empty.textContent = 'No displays saved yet. Open the popup on a video page to add this screen.';
-      displayListEl.appendChild(empty);
-      return;
-    }
-
-    list.forEach(function (d) {
-      var row = document.createElement('div');
-      row.className = 'dom-row';
-
-      var name = document.createElement('span');
-      name.className = 'dom-host';
-      name.textContent = VTX.displays.sizeLabel(d);
-      name.title = d.id;
-
-      var px = document.createElement('span');
-      px.className = 'tag';
-      px.textContent = (d.pxWidth || '?') + '×' + (d.pxHeight || '?') + ' · ' + (d.dpr || '?') + '×';
-
-      var inset = document.createElement('span');
-      inset.className = d.topInset > 0 ? 'tag on' : 'tag';
-      inset.textContent = d.topInset > 0 ? d.topInset + 'px inset' : 'no inset';
-
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn danger';
-      btn.textContent = 'Remove';
-      btn.addEventListener('click', function () {
-        btn.disabled = true;
-        VTX.displays.remove(d.id).then(function () {
-          loadDisplays();
-          flashSaved();
-        }).catch(function () {
-          btn.disabled = false;
-        });
-      });
-
-      row.appendChild(name);
-      if (d.id === currentId) row.appendChild(plainTag('this display'));
-      row.appendChild(px);
-      row.appendChild(inset);
-      row.appendChild(btn);
-      displayListEl.appendChild(row);
-    });
+    addEventListener('scroll', mark, { passive: true });
+    addEventListener('resize', mark);
+    mark();
   }
 
-  function loadDisplays() {
-    if (!VTX.displays) return Promise.resolve();
-    return VTX.displays.ensure().then(function () {
-      return VTX.displays.list();
-    }).then(renderDisplays).catch(function () {
-      /* ignore */
-    });
-  }
-
-  function watchDisplays() {
-    try {
-      chrome.storage.onChanged.addListener(function (changes, area) {
-        if (area !== 'local' || !changes || !changes.displays) return;
-        loadDisplays();
-      });
-    } catch (e) {
-      /* storage events unavailable */
-    }
-  }
-
-  function wireDisplays() {
-    if (!recalcDisplayBtn || !VTX.displays) return;
-    recalcDisplayBtn.addEventListener('click', function () {
-      recalcDisplayBtn.disabled = true;
-      VTX.displays.recalculate().then(function () {
-        return loadDisplays();
-      }).then(function () {
-        flashSaved();
-      }).catch(function () {
-        /* ignore */
-      }).then(function () {
-        recalcDisplayBtn.disabled = false;
-      });
-    });
-  }
-
-  /* ---------- boot ---------- */
-
-  function load() {
-    return VTX.settings.load().then(function (data) {
-      state.global = data.global;
-      state.domains = data.domains || {};
-      renderDefaults();
-      renderKeybinds();
-      renderDomains();
-    }).catch(function () {
-      /* ignore */
-    });
+  async function load() {
+    const data = await VTX.settings.load();
+    state.global = data.global;
+    state.domains = data.domains || {};
+    renderDefaults();
+    renderKeybinds();
+    renderDomains();
   }
 
   function start() {
-    wireYouTubeLimits();
-    loadSites();
-    watchSites();
-    loadDisplays();
-    watchDisplays();
-    wireDisplays();
-    if (!VTX.settings) return;
+    brandMark($('brand'));
+    wireNav();
+    VTX.watchTime.start(flash);
     wireDefaults();
     wireKeybinds();
     load();
-    try {
-      VTX.settings.onChange(function () {
-        if (writing) return;
-        load();
-      });
-    } catch (e) {
-      /* ignore */
-    }
+    loadSites();
+    loadDisplays();
+    $('recalcDisplay').addEventListener('click', async function () {
+      $('recalcDisplay').disabled = true;
+      await VTX.displays.recalculate();
+      await loadDisplays();
+      $('recalcDisplay').disabled = false;
+      flash();
+    });
+    chrome.storage.local.onChanged.addListener(function (changes) {
+      if (changes.sites) loadSites();
+      if (changes.displays) loadDisplays();
+    });
+    VTX.settings.onChange(function () {
+      if (!writing) load();
+    });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start);
-  } else {
-    start();
-  }
+  start();
 })();

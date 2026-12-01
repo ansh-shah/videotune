@@ -3,93 +3,102 @@
 <head>
   <meta charset="utf-8">
   <title>VideoTune</title>
+  <link rel="stylesheet" href="../common/ui.css">
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="wrap">
-    <header class="head">
-      <div class="brand">
-        <span class="mark" aria-hidden="true"></span>
-        <h1>VideoTune</h1>
+  <header class="head">
+    <div class="brand" id="brand"><h1>VideoTune</h1></div>
+    <button type="button" class="icon-btn" id="openOptions" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.75"/><circle cx="8" cy="17" r="2.75"/></svg>
+    </button>
+  </header>
+
+  <main id="main" hidden>
+    <div class="site">
+      <div class="site-copy">
+        <label class="site-host" id="siteLabel" for="siteEnabled"></label>
+        <div class="note" id="siteNote" role="status"></div>
       </div>
-      <div class="host" id="host">…</div>
-    </header>
+      <label class="switch"><input type="checkbox" id="siteEnabled" aria-describedby="siteNote"><span></span></label>
+    </div>
 
-    <main id="main" hidden>
-      <div class="row" id="siteRow">
-        <span class="row-main">
-          <label class="row-label" id="siteLabel" for="siteEnabled">Enable on this site</label>
-          <span class="pill" id="oncePill" hidden>on for this tab</span>
-        </span>
-        <label class="switch">
-          <input type="checkbox" id="siteEnabled">
-          <span class="track"><span class="thumb"></span></span>
-        </label>
+    <section class="off" id="off" hidden>
+      <h2 id="offTitle"></h2>
+      <p>Turn it on to move and zoom videos here. Your browser asks for access to this site only.</p>
+      <div class="off-actions">
+        <button type="button" class="btn primary" id="enableSite">Turn on for this site</button>
+        <button type="button" class="btn" id="enableOnce">Just this visit</button>
       </div>
+    </section>
 
+    <section class="time" id="time" aria-label="YouTube watch time" hidden>
+      <div class="time-top">
+        <div class="time-left wide" id="timeLeft" role="status"></div>
+        <a class="time-link" href="../options/options.html#watch-time" target="_blank" rel="noopener">Adjust</a>
+      </div>
+      <div class="meter" id="timeMeter" hidden><i></i></div>
+      <div class="time-meta" id="timeMeta"></div>
+    </section>
 
-      <div class="sep"></div>
+    <section class="quick" id="quick" hidden>
+      <h2>Set a daily YouTube limit</h2>
+      <div class="chips" id="quickChips">
+        <button type="button" class="btn" data-minutes="30">30 min</button>
+        <button type="button" class="btn" data-minutes="60">1 h</button>
+        <button type="button" class="btn" data-minutes="90">1 h 30</button>
+        <button type="button" class="btn" data-minutes="120">2 h</button>
+        <a class="btn plain" href="../options/options.html#watch-time" target="_blank" rel="noopener">More</a>
+      </div>
+      <p class="error" id="quickError" role="alert" hidden></p>
+    </section>
 
-      <section id="youtubeLimits" aria-labelledby="youtubeHeading" hidden>
-        <div class="limits-head">
-          <h2 class="sub" id="youtubeHeading">YouTube limits</h2>
-          <a class="link" href="../options/options.html#youtube-limits" target="_blank" rel="noopener" aria-label="Manage YouTube limits">Manage</a>
+    <div id="features">
+      <section class="framing" aria-label="Framing">
+        <div class="pad" id="pad" tabindex="0" role="group" aria-label="Picture position. Drag or use the arrow keys to move, plus and minus to zoom, 0 to reset." aria-describedby="padHelp">
+          <div class="pad-screen" id="padScreen">
+            <div class="pad-picture" id="padPicture"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          </div>
+          <div class="pad-empty" id="padEmpty">No video on this page yet</div>
         </div>
-        <div id="youtubeTime" role="status"></div>
-        <div class="display-meta" id="youtubeShorts"></div>
-        <div class="sep"></div>
+        <div class="zoom">
+          <button type="button" class="icon-btn" id="zoomIn" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <output class="zoom-value" id="zoomValue">100%</output>
+          <button type="button" class="icon-btn" id="zoomOut" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <button type="button" class="btn zoom-reset" id="resetView" disabled>Reset</button>
+        </div>
       </section>
+      <p class="hint" id="padHelp"></p>
 
-      <div id="features">
-        <div class="row">
-          <label class="row-label" for="autoAlign">Auto align to top</label>
-          <label class="switch">
-            <input type="checkbox" id="autoAlign">
-            <span class="track"><span class="thumb"></span></span>
-          </label>
+      <div class="rows">
+        <label class="row">
+          <span>Align picture to the top</span>
+          <span class="switch"><input type="checkbox" id="autoAlign"><span></span></span>
+        </label>
+        <label class="row">
+          <span>Hide the cursor when idle</span>
+          <span class="switch"><input type="checkbox" id="cursorHide"><span></span></span>
+        </label>
+        <div class="row display">
+          <span><span id="displaySize">Measuring this display</span> <small id="displayMeta"></small></span>
+          <button type="button" class="btn plain" id="recalcDisplay">Remeasure</button>
         </div>
-        <div class="row">
-          <label class="row-label" for="cursorHide">Hide cursor when idle</label>
-          <label class="switch">
-            <input type="checkbox" id="cursorHide">
-            <span class="track"><span class="thumb"></span></span>
-          </label>
-        </div>
-
-        <div class="sep"></div>
-
-        <h2 class="sub">Shortcuts</h2>
-        <ul class="keys" id="keys"></ul>
       </div>
+    </div>
+  </main>
 
-      <div class="sep"></div>
-
-      <h2 class="sub">This display</h2>
-      <div class="display" id="displayRow">
-        <div class="display-copy">
-          <div class="display-size" id="displaySize">Measuring…</div>
-          <div class="display-meta" id="displayMeta"></div>
-        </div>
-        <button type="button" class="link" id="recalcDisplay">Recalc</button>
-      </div>
-    </main>
-
-    <p class="empty" id="empty" hidden>No controllable page</p>
-
-    <footer class="foot">
-      <button type="button" class="link" id="enableOnce" hidden>Enable once</button>
-      <span class="foot-group">
-        <button type="button" class="link" id="openSites">Sites</button>
-        <button type="button" class="link" id="openOptions">Options</button>
-      </span>
-    </footer>
+  <div class="empty" id="empty" hidden>
+    <div class="empty-screen" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <h2 id="emptyTitle">Nothing to tune here</h2>
+    <p id="emptyText">Open a web page with a video, then click VideoTune again.</p>
   </div>
 
   <script src="../common/constants.js"></script>
   <script src="../common/settings.js"></script>
+  <script src="../common/limits.js"></script>
   <script src="../common/sites.js"></script>
   <script src="../common/displays.js"></script>
-  <script src="../common/youtube-prefs.js"></script>
+  <script src="../common/ui.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
