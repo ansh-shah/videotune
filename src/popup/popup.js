@@ -139,9 +139,10 @@
       $('timeMeter').firstElementChild.style.width = (total > 0 ? Math.min(100, 100 * today.usedMs / total) : 100) + '%';
     }
     const parts = [];
-    if (limit !== null) parts.push(L.duration(Math.floor(used)) + ' of ' + L.duration(limit) + ' used');
+    if (limit === 0) parts.push('Today is set to no YouTube');
+    else if (limit !== null) parts.push(L.duration(Math.floor(used)) + ' of ' + L.duration(limit) + ' used');
     parts.push(shortsText(settings, today), bedtimeText(settings, now));
-    if (limit !== null && settings.extensions) {
+    if (limit && settings.extensions) {
       const n = L.extensionsLeft(settings, today);
       parts.push(n + (n === 1 ? ' extension left' : ' extensions left'));
     }

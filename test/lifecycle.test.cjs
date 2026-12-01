@@ -57,6 +57,17 @@ test('a built-in site can be turned off and on again without touching its permis
   assert.equal(app.registered.size, 1);
   assert.equal(app.ctx.VTX.sites.derivePattern('https://www.youtube.com/watch?v=1'), pattern);
 });
+test('turning a site back on reaches every open tab on it', async () => {
+  const pattern = '*://*.youtube.com/*';
+  const app = background({ permissions: [pattern], tabs: [
+    { id: 1, url: 'https://www.youtube.com/watch?v=1' }, { id: 2, url: 'https://m.youtube.com/' },
+    { id: 3, url: 'https://example.com/' }, { id: 4 }
+  ] });
+  const injected = [];
+  app.chrome.scripting.executeScript = async injection => { injected.push(injection.target.tabId); };
+  await app.send({ type: 'VTX_ENABLE_SITE', pattern, tabId: 1 });
+  assert.deepEqual(injected.sort(), [1, 2]);
+});
 test('locked limits keep YouTube on but leave other sites alone', async () => {
   const youtube = '*://*.youtube.com/*', nebula = '*://*.nebula.tv/*';
   const app = background({ permissions: [youtube, nebula] });

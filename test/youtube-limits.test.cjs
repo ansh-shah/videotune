@@ -20,6 +20,8 @@ function page(pathname, initialPrefs, start = noon) {
   let videoListener;
   let framingSelectsVideo = true;
   let saved;
+  let workerGone = false;
+  let held = null;
   const changes = new Set();
   const messages = [];
   const timers = new Map();
@@ -59,6 +61,9 @@ function page(pathname, initialPrefs, start = noon) {
   window.navigation = new Target();
   const player = new Element('div');
   video.parentElement = player;
+  let mainPlayer = true;
+  video.closest = () => player;
+  document.querySelector = () => mainPlayer ? video : null;
   const VTX = {
     videoFinder: {
       getActiveVideo: () => framingSelectsVideo ? video : null,
@@ -69,7 +74,9 @@ function page(pathname, initialPrefs, start = noon) {
     runtime: {
       onMessage: { addListener: fn => { worker = fn; } },
       sendMessage(message, reply) {
+        if (workerGone) throw new Error('Extension context invalidated.');
         messages.push(message);
+        if (held) { held.push(() => worker(message, { frameId: 0, tab: { id: 1 }, url: 'https://www.youtube.com' + location.pathname }, reply)); return; }
         worker(message, { frameId: 0, tab: { id: 1 }, url: 'https://www.youtube.com' + location.pathname }, reply);
       }
     },
@@ -137,6 +144,12 @@ function page(pathname, initialPrefs, start = noon) {
     tearDown() { VTX.youtubeLimits.teardown(); },
     videoChange() { videoListener?.(); },
     useSmallPlayer() { framingSelectsVideo = false; videoListener?.(); },
+    preview() { mainPlayer = false; },
+    holdWorker() { held = []; },
+    releaseWorker() { const queue = held; held = null; queue.forEach(fn => fn()); },
+    killWorker() { workerGone = true; },
+    get saved() { return saved; },
+    set saved(day) { saved = day; },
     elapse,
     fireNext() {
       const [id, timer] = [...timers.entries()].sort((a, b) => a[1].due - b[1].due)[0];
@@ -392,4 +405,124 @@ test('a loosened limit waiting for midnight takes effect in an open tab', async 
   p.play(); p.elapse(10 * 60000);
   assert.equal(p.video.paused, false);
   assert.equal(p.timers.size, 0);
+});
+
+test('opening a page while an extension is running never interrupts it', async () => {
+  const p = page('/watch', { ...off, daily: true, minutes: Array(7).fill(0) });
+  p.saved = {
+    key: '2026-11-24', dayStartMs: new Date(2026, 10, 24).getTime(), nextResetMs: new Date(2026, 10, 25).getTime(),
+    usedMs: 60000, compactedThroughMs: new Date(2026, 10, 24).getTime(), intervals: [[noon - 60000, noon]], bonusMs: 5 * 60000, extensions: 1
+  };
+  p.holdWorker();
+  p.play();
+  await settle();
+  assert.equal(p.video.paused, false);
+  p.releaseWorker();
+  await settle();
+  assert.equal(p.video.paused, false);
+  assert.equal(p.notice, undefined);
+});
+
+test('a page opened during bedtime gets the card and no false warning', async () => {
+  const start = new Date(2026, 10, 24, 23, 30).getTime();
+  const p = page('/watch', { ...off, warnMinutes: 5, bedtime: true, bedStart: 23 * 60, bedEnd: 7 * 60 }, start);
+  p.holdWorker();
+  p.play();
+  await settle();
+  assert.equal(p.toast, undefined);
+  assert.ok(p.timerDelay > 1000);
+  p.releaseWorker();
+  await settle();
+  assert.equal(p.notice.title, 'Bedtime');
+  assert.equal(p.toast, undefined);
+});
+
+test('a dismissed bedtime card stays dismissed over midnight', async () => {
+  const start = new Date(2026, 10, 24, 23, 58).getTime();
+  const p = page('/watch', { ...off, bedtime: true, bedStart: 23 * 60, bedEnd: 7 * 60 }, start);
+  await settle();
+  p.press('I\'m done');
+  p.fireNext(); await settle();
+  assert.equal(p.notice, undefined);
+  p.play();
+  assert.equal(p.notice.title, 'Bedtime');
+});
+
+test('an orphaned tab keeps its own count without spinning', async () => {
+  const start = new Date(2026, 10, 24, 22, 59).getTime();
+  const p = page('/watch', { ...daily, bedtime: true, bedStart: 23 * 60, bedEnd: 7 * 60 }, start);
+  p.killWorker();
+  await settle();
+  p.play();
+  assert.ok(p.timerDelay > 1000);
+  p.fireNext();
+  assert.equal(p.video.paused, true);
+  assert.equal(p.notice.title, 'Bedtime');
+  p.fireNext();
+  assert.equal(p.notice.title, 'Bedtime');
+  assert.ok(p.timerDelay > 1000);
+});
+
+test('pausing while finishing a video does not use up the allowance', async () => {
+  const p = page('/watch', { ...daily, finishMinutes: 10 });
+  p.video.duration = 60 + 240;
+  await settle();
+  p.play(); p.fireNext(); await settle();
+  p.press('Finish this video'); await settle();
+  p.fireNext(); await settle();
+  p.pause(); p.elapse(20 * 60000); p.play(); await settle();
+  for (let i = 0; i < 3; i++) { p.fireNext(); await settle(); }
+  assert.equal(p.video.paused, false);
+  p.fireNext(); await settle();
+  assert.equal(p.video.paused, true);
+});
+
+test('continuous watching across midnight still earns a break on time', async () => {
+  const midnight = new Date(2026, 10, 25).getTime();
+  const p = page('/watch', { ...off, breakEvery: 3 }, midnight - 2 * 60000);
+  await settle();
+  p.play();
+  p.fireNext(); await settle();
+  p.fireNext(); await settle();
+  assert.equal(p.video.paused, false);
+  p.fireNext(); await settle();
+  assert.equal(p.notice.title, 'Time for a break');
+});
+
+test('the miniplayer is limited too, and feed previews are not', async () => {
+  const p = page('/watch', daily);
+  await settle();
+  p.play(); p.elapse(30000);
+  p.navigate('/'); await settle();
+  p.fireNext(); await settle();
+  assert.equal(p.used, 60000);
+  assert.equal(p.video.paused, true);
+  p.press('I\'m done');
+  assert.equal(p.notice, undefined);
+  p.play();
+  assert.equal(p.video.paused, true);
+  p.navigate('/feed/subscriptions');
+  assert.equal(p.notice, undefined);
+  p.preview(); p.play(); p.elapse(30000); await settle();
+  assert.equal(p.video.paused, false);
+  assert.equal(p.used, 60000);
+});
+
+test('a day set to no YouTube offers no way to keep watching', async () => {
+  const p = page('/watch', { ...off, daily: true, minutes: Array(7).fill(0), extensions: 3, finishMinutes: 30 });
+  p.video.duration = 60;
+  p.play();
+  await settle();
+  assert.equal(p.notice.title, 'No YouTube today');
+  assert.deepEqual(p.notice.labels, ['I\'m done']);
+});
+
+test('a Shorts block that ends at midnight lifts on its own', async () => {
+  const midnight = new Date(2026, 10, 25).getTime();
+  const p = page('/shorts/a', { ...off, shorts: 'block', lock: true }, midnight - 60000);
+  await settle();
+  p.schedule({ ...off }, midnight);
+  assert.equal(p.notice.title, 'Shorts are blocked');
+  p.fireNext();
+  assert.equal(p.notice, undefined);
 });

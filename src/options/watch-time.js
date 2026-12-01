@@ -155,9 +155,9 @@
     $('todayMeter').firstElementChild.style.width = (total > 0 ? Math.min(100, 100 * today.usedMs / total) : 100) + '%';
     const lines = [];
     if (limit !== null) {
-      lines.push(L.duration(used) + ' of ' + L.duration(limit) + ' used.');
+      lines.push(limit === 0 ? 'Today is set to no YouTube.' : L.duration(used) + ' of ' + L.duration(limit) + ' used.');
       const n = L.extensionsLeft(settings, today);
-      if (settings.extensions) lines.push(n + (n === 1 ? ' extension left.' : ' extensions left.'));
+      if (settings.extensions && limit !== 0) lines.push(n + (n === 1 ? ' extension left.' : ' extensions left.'));
     } else if (!L.restricts(settings)) {
       lines.push('Turn on the daily limit below, or set Shorts, bedtime and breaks on their own.');
     }
@@ -273,6 +273,12 @@
         el('td', '', d.limit === null ? 'None set' : L.duration(d.limit)), el('td', '', String(d.extensions)));
       body.append(tr);
     }
+  }
+
+  async function checkSite() {
+    const reply = await sendMessage({ type: 'VTX_LIST_SITES' });
+    const sites = reply && reply.sites;
+    $('todayOff').hidden = !sites || Object.keys(sites).some(p => VTX.sites.matchesUrl(p, 'https://www.youtube.com/'));
   }
 
   async function loadDay() {
@@ -409,11 +415,13 @@
       showError('Couldn\'t load your limits. Reopen settings to try again.');
     });
     loadDay();
+    checkSite();
     chrome.storage.local.get('youtubeHistory').then(function (values) {
       history = values.youtubeHistory || {};
       renderChart();
     });
     chrome.storage.local.onChanged.addListener(function (changes) {
+      if (changes.sites) checkSite();
       if (changes.youtubeHistory) history = changes.youtubeHistory.newValue || {};
       if (changes.youtubeUsage) day = changes.youtubeUsage.newValue;
       if (changes.youtubeHistory || changes.youtubeUsage) {

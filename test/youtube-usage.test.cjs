@@ -240,3 +240,23 @@ test('a ledger saved by 1.3 keeps counting after the upgrade', async () => {
   assert.equal(day.shorts.usedMs, MIN);
   assert.equal(day.extensions, 0);
 });
+
+test('the report that crosses midnight is split between both days', async () => {
+  const midnight = Date.parse('2026-07-07T00:00:00-05:00');
+  const client = browser(midnight - 60_000);
+  await client.send({ startMs: midnight - 120_000, endMs: midnight - 60_000 });
+  client.now = midnight + 10_000;
+  const day = await client.send({ startMs: midnight - 60_000, endMs: midnight + 10_000 });
+  assert.equal(day.usedMs, 10_000);
+  assert.equal(client.storage.youtubeHistory['2026-07-06'].usedMs, 120_000);
+});
+
+test('a Shorts extension is refused while Shorts time remains', async () => {
+  const now = Date.parse('2026-07-06T12:00:00-05:00');
+  const client = browser(now);
+  withSettings(client, { shorts: 'limit', shortsMinutes: 10, extensions: 1, extensionMinutes: 5 });
+  await client.send({ startMs: now - 3 * MIN, endMs: now, shorts: true });
+  const day = await client.send({ type: 'VTX_YT_EXTEND', shorts: true });
+  assert.equal(day.ok, false);
+  assert.equal(day.extensions, 0);
+});

@@ -142,6 +142,15 @@
     return true;
   }
 
+  /** One window covering both when they overlap, otherwise the first. */
+  function joinWindows(a, b) {
+    const joined = {
+      bedStart: inWindow(a.bedStart, b.bedStart, b.bedEnd) ? b.bedStart : a.bedStart,
+      bedEnd: inWindow((a.bedEnd + DAY_MINUTES - 1) % DAY_MINUTES, b.bedStart, b.bedEnd) ? b.bedEnd : a.bedEnd
+    };
+    return windowContains(joined, a) && windowContains(joined, b) ? joined : a;
+  }
+
   function smaller(a, b) {
     if (a === null) return b;
     if (b === null) return a;
@@ -166,10 +175,11 @@
     out.extensionWait = Math.max(current.extensionWait, wanted.extensionWait);
     out.finishMinutes = Math.min(current.finishMinutes, wanted.finishMinutes);
     if (current.breakEvery) out.breakEvery = wanted.breakEvery ? Math.min(current.breakEvery, wanted.breakEvery) : current.breakEvery;
-    if (current.bedtime && !(wanted.bedtime && windowContains(wanted, current))) {
+    if (current.bedtime) {
+      const both = wanted.bedtime ? joinWindows(current, wanted) : current;
       out.bedtime = true;
-      out.bedStart = current.bedStart;
-      out.bedEnd = current.bedEnd;
+      out.bedStart = both.bedStart;
+      out.bedEnd = both.bedEnd;
     }
     out.lock = current.lock || wanted.lock;
     return out;

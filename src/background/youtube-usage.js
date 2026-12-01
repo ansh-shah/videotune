@@ -29,7 +29,7 @@
     return {
       key: L.dayKey(now), dayStartMs, nextResetMs, ...emptyUnion(dayStartMs),
       shorts: emptyUnion(dayStartMs),
-      extensions: 0, bonusMs: 0, shortsBonusMs: 0, passUntil: 0, finishUsed: false, breakAckMs: 0
+      recent: [], extensions: 0, bonusMs: 0, shortsBonusMs: 0, passUntil: 0, finishUsed: false, breakAckMs: 0
     };
   }
 
@@ -142,7 +142,7 @@
       }
     }
     const left = L.dailyLeft(settings, day);
-    if (left <= 1000) {
+    if (left <= 1000 && L.dayLimit(settings, day.dayStartMs) !== 0) {
       day.bonusMs += ms - left;
       lifted = true;
     }
@@ -165,6 +165,17 @@
       carryOverlap(youtubeUsage, day);
       // A bedtime extension that started before midnight still runs its course.
       if (youtubeUsage && youtubeUsage.passUntil > now) day.passUntil = youtubeUsage.passUntil;
+      // Break reminders look back past midnight for continuous watching.
+      if (youtubeUsage && youtubeUsage.nextResetMs === day.dayStartMs && Array.isArray(youtubeUsage.intervals)) {
+        // The report that crosses midnight still owes yesterday its part.
+        if (report && message.startMs < day.dayStartMs) {
+          const end = Math.min(message.endMs, day.dayStartMs);
+          addInterval(youtubeUsage, message.startMs, end);
+          if (message.shorts === true && youtubeUsage.shorts) addInterval(youtubeUsage.shorts, message.startMs, end);
+        }
+        day.recent = youtubeUsage.intervals.slice(-200);
+        day.breakAckMs = youtubeUsage.breakAckMs || 0;
+      }
     }
 
     let changed = false;

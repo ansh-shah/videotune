@@ -116,13 +116,17 @@ test('saving twice before midnight cannot slip a looser limit through', () => {
   assert.equal(L.resolve(second, now + 1000).lock, true);
 });
 
-test('a bedtime window that merely moves stays put until midnight', () => {
+test('a bedtime window that moves covers both times until midnight', () => {
   const { L } = limits();
   const now = at('2026-11-30T12:00:00-06:00');
   const locked = L.schedule(null, { bedtime: true, bedStart: 23 * 60, bedEnd: 7 * 60, lock: true }, now);
   const moved = L.schedule(locked, { ...L.resolve(locked, now), bedStart: 60, bedEnd: 9 * 60 }, now);
   assert.equal(L.resolve(moved, now).bedStart, 23 * 60);
-  assert.equal(L.resolve(moved, now).bedEnd, 7 * 60);
+  assert.equal(L.resolve(moved, now).bedEnd, 9 * 60);
+  assert.equal(L.resolve(moved, at('2026-12-01T00:00:00-06:00')).bedStart, 60);
+  const apart = L.schedule(locked, { ...L.resolve(locked, now), bedStart: 12 * 60, bedEnd: 13 * 60 }, now);
+  assert.equal(L.resolve(apart, now).bedStart, 23 * 60);
+  assert.equal(L.resolve(apart, now).bedEnd, 7 * 60);
 });
 
 test('undoing a waiting change keeps the current limits', async () => {

@@ -236,9 +236,10 @@ importScripts('../common/limits.js', '../common/sites.js', 'youtube-usage.js');
       return { ok: false, reason: 'storage-failed' };
     }
 
-    // Inject right now so the current tab works without a reload.
-    const tabId = opts.tabId;
-    if (tabId !== null && tabId !== undefined) {
+    // Inject right now so open tabs on this site work without a reload.
+    const tabIds = new Set(await openTabs(pattern));
+    if (typeof opts.tabId === 'number') tabIds.add(opts.tabId);
+    for (const tabId of tabIds) {
       try {
         await chrome.scripting.executeScript({
           target: { tabId: tabId, allFrames: true },
@@ -250,6 +251,16 @@ importScripts('../common/limits.js', '../common/sites.js', 'youtube-usage.js');
     }
 
     return { ok: true, registered: registered, site: rec };
+  }
+
+  /** Tabs whose address this pattern's host permission lets us see. */
+  async function openTabs(pattern) {
+    try {
+      const tabs = await chrome.tabs.query({ url: pattern });
+      return tabs.filter(t => t.url && S.matchesUrl(pattern, t.url)).map(t => t.id);
+    } catch (e) {
+      return [];
+    }
   }
 
   /** With limits locked, YouTube stays on until the lock comes off. */

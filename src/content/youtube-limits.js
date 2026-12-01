@@ -40,7 +40,8 @@
   function watchRoute() {
     if (/^\/shorts(?:\/|$)/.test(location.pathname)) return 'shorts';
     if (location.pathname === '/watch' || /^\/live\/[^/]/.test(location.pathname)) return 'watch';
-    return '';
+    // Anywhere else the main player can only be playing as the miniplayer.
+    return 'mini';
   }
 
   function videoKey() {
@@ -54,7 +55,7 @@
     return {
       ...bounds, usedMs: 0, intervals: [], compactedThroughMs: bounds.dayStartMs,
       shorts: { usedMs: 0, intervals: [], compactedThroughMs: bounds.dayStartMs },
-      extensions: 0, bonusMs: 0, shortsBonusMs: 0, passUntil: 0, finishUsed: false, breakAckMs: 0
+      recent: [], extensions: 0, bonusMs: 0, shortsBonusMs: 0, passUntil: 0, finishUsed: false, breakAckMs: 0
     };
   }
 
@@ -94,6 +95,11 @@
       if (range) range.sending = false;
       if (!reply) {
         if (!range && requestedDay === snapshotDay) requestedDay = null;
+        // Without a worker, fall back to what this tab has counted itself.
+        if (!range && !ledgerLoaded) {
+          ledgerLoaded = true;
+          update();
+        }
         return;
       }
       if (range) pending = pending.filter(function (r) { return r !== range; });
@@ -105,8 +111,15 @@
   function readDay(now) {
     const { dayStartMs } = L.dayBounds(now);
     if (!ledger || ledger.dayStartMs !== dayStartMs) {
+      const previous = ledger;
       ledger = emptyDay(now);
-      ledgerLoaded = false;
+      if (previous && previous.nextResetMs === dayStartMs) {
+        ledger.passUntil = previous.passUntil;
+        ledger.breakAckMs = previous.breakAckMs;
+        ledger.recent = previous.intervals.slice(-200);
+      } else {
+        ledgerLoaded = false;
+      }
       warned = new Set();
     }
     if (requestedDay !== dayStartMs) {
@@ -132,6 +145,7 @@
     const startMs = segment.startMs;
     const endMs = startMs + elapsed(now);
     const shorts = segment.shorts;
+    if (finish) finish.leftMs -= endMs - startMs;
     segment = null;
     if (endMs > startMs) pending.push({ startMs, endMs, shorts, sending: false });
     // Semantically duplicate reports are safe. A failed send gets another
@@ -172,7 +186,7 @@
 
   /** Watch time since the last five-minute gap or acknowledged reminder. */
   function streak(now) {
-    const ranges = ledger.intervals.map(function (r) { return { startMs: r[0], endMs: r[1] }; })
+    const ranges = ledger.recent.concat(ledger.intervals).map(function (r) { return { startMs: r[0], endMs: r[1] }; })
       .concat(localRanges(now))
       .sort(function (a, b) { return b.startMs - a.startMs; });
     let edge = now;
@@ -189,8 +203,12 @@
 
   // ------------------------------------------------------------------ rules --
 
+  function finishLeft(now) {
+    return finish.leftMs - (segment ? elapsed(now) : 0);
+  }
+
   function finishing(now) {
-    if (finish && (finish.key !== videoKey() || now >= finish.until)) finish = null;
+    if (finish && (finish.key !== videoKey() || finishLeft(now) <= 0)) finish = null;
     return Boolean(finish);
   }
 
@@ -198,7 +216,8 @@
     if (route === 'shorts' && settings.shorts === 'block') return 'shorts';
     if (finishing(now)) return null;
     // Until the first snapshot arrives, an extension may still be in force.
-    if (ledgerLoaded && L.bedtime(settings, now).active && now >= day.passUntil) return 'bedtime';
+    if (!ledgerLoaded) return null;
+    if (L.bedtime(settings, now).active && now >= day.passUntil) return 'bedtime';
     if (route === 'shorts' && L.shortsLeft(settings, day) <= 0) return 'shortsLimit';
     if (L.dailyLeft(settings, day) <= 0) return 'daily';
     if (settings.breakEvery && (playing || cardReason === 'break') &&
@@ -222,7 +241,7 @@
 
   function warn(video, next, day) {
     const reached = warnThresholds().filter(function (ms) { return next.ms <= ms; });
-    if (!reached.length) return;
+    if (!reached.length || !ledgerLoaded || next.ms <= 0) return;
     const prefix = [next.kind, day.extensions, next.kind === 'daily' ? L.dayLimit(settings, day.dayStartMs) : ''].join(':');
     const nearest = prefix + ':' + reached[reached.length - 1];
     const fresh = !warned.has(nearest);
@@ -247,7 +266,7 @@
     clearTimeout(pillTimer);
     pillTimer = null;
     const video = activeVideo();
-    if (!playerEvents || !counting || suspended || document.hidden || UI.cardOpen || !video || settings.timer === 'off') {
+    if (!playerEvents || !counting || route === 'mini' || suspended || document.hidden || UI.cardOpen || !video || settings.timer === 'off') {
       UI.hidePill();
       return;
     }
@@ -322,8 +341,8 @@
         send({ type: 'VTX_YT_FINISH' }, function (reply) {
           if (reply) {
             accept(reply);
-            // Buffering may delay the ending a little, but not indefinitely.
-            finish = { key, until: Date.now() + ms + 30000 };
+            // Counts playing time, so a pause does not use it up.
+            finish = { key, leftMs: ms + 30000 };
             resume(paused);
           } else {
             update();
@@ -336,8 +355,9 @@
   const SUBSCRIPTIONS = { label: 'Go to subscriptions', href: '/feed/subscriptions', primary: true };
 
   function cardFor(reason, now, day, video) {
-    const extend = reason === 'shorts' || reason === 'break' ? null : extensionAction(day);
-    const ending = reason === 'daily' || reason === 'bedtime' ? finishAction(video, day) : null;
+    const noneAllowed = reason === 'daily' && L.dayLimit(settings, now) === 0;
+    const extend = reason === 'shorts' || reason === 'break' || noneAllowed ? null : extensionAction(day);
+    const ending = (reason === 'daily' && !noneAllowed) || reason === 'bedtime' ? finishAction(video, day) : null;
     const done = { label: 'I\'m done', primary: true, run: dismiss };
     const spec = {
       key: [reason, extend && extend.label, extend && extend.wait, ending && ending.label].join('|'),
@@ -384,6 +404,8 @@
   // ------------------------------------------------------------------- loop --
 
   function activeVideo() {
+    // Feed previews can be larger than the miniplayer, so ask for it by name.
+    if (route === 'mini') return document.querySelector('#movie_player video');
     // Framing ignores very small players. Their playback still uses watch time.
     if (playingVideo && !playingVideo.isConnected) playingVideo = null;
     return VTX.videoFinder.getActiveVideo() || playingVideo;
@@ -412,6 +434,12 @@
       !video.paused && !video.ended && !video.seeking && video.readyState >= 3 && !waiting.has(video);
     if (segment && (!playing || segment.video !== video || segment.shorts !== (route === 'shorts'))) finishSegment(now);
 
+    if (route === 'mini' && !playing && !cardReason) {
+      UI.closeCard();
+      renderPill();
+      return;
+    }
+
     let day = liveDay(now);
     const reason = blockReason(now, day, playing);
     if (reason) {
@@ -433,8 +461,9 @@
         cardReason = reason;
         UI.showCard(cardFor(reason, now, day, video));
       }
+      UI.removePlayer();
       renderPill();
-      if (!shortsBlocked && !document.hidden) {
+      if (!document.hidden) {
         let wake = ledger.nextResetMs - now;
         if (reason === 'bedtime') wake = Math.min(wake, L.bedtime(settings, now).changesAt - now);
         if (reason === 'break') wake = Math.min(wake, L.BREAK_GAP_MS);
@@ -455,7 +484,7 @@
     }
     const wakes = [CHECKPOINT_MS - (now - segment.startMs), ledger.nextResetMs - now];
     if (finishing(now)) {
-      wakes.push(finish.until - now);
+      wakes.push(finishLeft(now));
     } else {
       const next = soonest(now, day);
       warn(video, next, day);
@@ -469,7 +498,7 @@
     timer = setTimeout(function () {
       finishSegment(Date.now());
       update();
-    }, Math.ceil(Math.max(1, Math.min(...wakes))));
+    }, Math.ceil(Math.max(1, Math.min(...wakes.filter(ms => ms > 0)))));
   }
 
   function onMedia(e) {
@@ -504,9 +533,12 @@
 
   function syncRoute() {
     const nextAddress = location.pathname + location.search;
-    if (address !== nextAddress) dismissed = false;
-    address = nextAddress;
     const next = watchRoute();
+    if (address !== nextAddress) {
+      dismissed = false;
+      if (next === 'mini') closeCard();
+    }
+    address = nextAddress;
     const blockedShorts = next === 'shorts' && settings.shorts === 'block';
     const wantsCount = Boolean(next && L.tracks(settings) && !blockedShorts);
     route = wantsCount || blockedShorts ? next : '';
@@ -514,7 +546,11 @@
       finishSegment(Date.now());
       playerEvents.abort();
       playerEvents = null;
-      if (counting) chrome.storage.local.onChanged.removeListener(onUsageChange);
+      if (counting) {
+        try {
+          chrome.storage.local.onChanged.removeListener(onUsageChange);
+        } catch (e) { /* the extension was reloaded under this page */ }
+      }
       unsubscribeVideo();
       unsubscribeVideo = null;
       playingVideo = null;
