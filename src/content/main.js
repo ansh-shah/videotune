@@ -41,6 +41,10 @@
     }
   }
 
+  function rateLabel(rate) {
+    return Math.round(rate * 100) / 100 + '×';
+  }
+
   function zoomHud() {
     const s = activeState();
     if (s) hud('Zoom ' + Math.round(s.scale * 100) + '%');
@@ -98,6 +102,13 @@
       } catch (e) {
         /* ignore */
       }
+    },
+    toggleSpeedLock: function (info) {
+      if (!VTX.speedLock) return;
+      const result = VTX.speedLock.toggle(info);
+      if (!result) return;
+      if (result.locked) VTX.speedLock.showNote(rateLabel(result.rate) + ' speed locked');
+      else VTX.speedLock.showNote(result.rate === 1 ? 'Normal speed' : rateLabel(result.rate) + ' speed');
     }
   };
 
@@ -156,6 +167,11 @@
       /* ignore */
     }
     try {
+      if (VTX.speedLock) VTX.speedLock.init();
+    } catch (e) {
+      /* ignore */
+    }
+    try {
       VTX.keybinds.init(getEff, actions);
     } catch (e) {
       /* ignore */
@@ -193,6 +209,7 @@
     tearDown(VTX.transform);
     tearDown(VTX.videoFinder);
     tearDown(VTX.keybinds);
+    tearDown(VTX.speedLock);
     tearDown(VTX.cursorHide);
     tearDown(VTX.autoAlign);
   }

@@ -8,7 +8,7 @@ On a notched Mac display, auto-align can place full screen video below the camer
 
 ## Install
 
-Download the source folder, or extract a packaged `videotune-2.0.0.zip`. You do not need Node.js to use the extension.
+Download `videotune-2.1.0.zip` from the [latest release](https://github.com/ansh-shah/videotune/releases/latest) and extract it. You do not need Node.js to use the extension. A git clone of the source also loads, but the update script won't run in one, so use `git pull` there instead.
 
 1. Open `chrome://extensions`.
 2. Turn on **Developer mode**.
@@ -16,6 +16,17 @@ Download the source folder, or extract a packaged `videotune-2.0.0.zip`. You do 
 4. Open a YouTube or Nebula video and click the VideoTune icon.
 
 Keep that folder on your computer. Chrome loads the extension from it. After replacing files with a newer version, click **Reload** on the extension and reload any video tabs.
+
+## Update
+
+Chrome won't let an extension loaded this way replace its own files, so updates run from the folder:
+
+1. Double-click **Update VideoTune.command** on a Mac or **Update VideoTune.bat** on Windows. On Linux, run `sh update/update.sh` in the folder.
+2. When it finishes, open VideoTune settings and click **Reload** under **Updates**. That restarts the extension and closes the settings tab. Reload your video tabs afterwards.
+
+The script downloads the latest release from GitHub, checks it against the release's `SHA256SUMS` file, and copies its files over the folder. Files that aren't part of the release stay where they are. It changes nothing if the folder is already up to date, if the download doesn't match its checksum, or if the folder is a git checkout. **Check for updates** in settings tells you whether a newer release is out.
+
+The first time you open the Mac file, macOS may refuse because the file came from the internet. Control-click it and choose **Open**, or allow it under **Privacy & Security** in System Settings. Windows may also ask you to confirm the first run. Release 2.0.0 and earlier don't include the update files, so moving to 2.1.0 takes one manual install. The script handles updates after that.
 
 ## Choose where it runs
 
@@ -41,12 +52,19 @@ The popup has a pad that stands for your screen. Drag the picture to move the vi
 | Reset framing | `Alt` + `0` |
 | Toggle auto-align | `Alt` + `T` |
 | Hide the cursor now | `Alt` + `H` |
+| Lock or unlock 2× speed | Hold `Space`, press `B` |
 
 On a Mac keyboard, `Alt` is **Option**. You can change every binding in settings if a site or the browser uses the same keys. Shortcuts ignore text fields and editable content.
 
 Within each permitted frame, VideoTune chooses the video with the largest visible area. A playing video wins when two candidates have the same area. Cross-origin frames need their own matching permission.
 
 Pan and zoom reset on page reload. Switching to another player clears the previous player's adjustment. Resetting manual framing keeps any active auto-align offset. Turning a site off restores the inline transform and transform origin that the player had before VideoTune changed them.
+
+## Locked 2× speed
+
+YouTube plays at 2× while you hold Space or hold the mouse button on the video, and shows a "2×" badge at the top of the player until you let go. To keep 2× after you let go, press `B` during the hold. VideoTune sets the speed on the video itself, so YouTube shows no badge. A short note in YouTube's gray pill style appears at the top center of the player for about a second instead. Hold and press `B` again to go back to the speed you had before. The same gesture works on other enabled sites.
+
+The lock ends when the video changes or when you pick another speed in the player. If a quick Space + `B` would have paused or played the video, VideoTune puts it back the way it was. In settings, hold Space before the second key to record another Space shortcut, or give the lock an ordinary shortcut that needs no hold.
 
 ## YouTube watch time
 
@@ -73,7 +91,7 @@ If you used the 1.3 limit, its minutes and Shorts setting carry over with no ext
 
 The popup controls **Align picture to the top** and **Hide the cursor when idle** for the current hostname. Those choices are separate for `www.youtube.com` and `youtube.com`.
 
-The settings page sets the defaults used on other enabled hosts: cursor hiding, auto-align, idle time, zoom step, and move step. It also lists enabled sites, saved displays, keyboard shortcuts, and hosts with their own choices. Changes save as you make them. Auto-align starts off; idle cursor hiding starts on.
+The settings page sets the defaults used on other enabled hosts: cursor hiding, auto-align, idle time, zoom step, and move step. It also lists enabled sites, saved displays, keyboard shortcuts, and hosts with their own choices, and checks for updates. Changes save as you make them. Auto-align starts off; idle cursor hiding starts on.
 
 ## Displays and the Mac notch
 
@@ -91,7 +109,7 @@ Screens with the same dimensions and pixel ratio share a profile. The notch meas
 - Some players replace video elements or rewrite styles. VideoTune can reapply a transform to an existing element; a replacement element starts with its own state.
 - Watch limits cover `www.youtube.com`, `m.youtube.com` and `youtube.com`. They do not cover YouTube Music or embedded players.
 - Once time is up, a video already playing in a hidden tab is paused when you return to that tab.
-- Browser pages, the Chrome Web Store, file URLs, and players inside frames without a matching grant are outside the supported scope.
+- VideoTune does not work on browser pages, the Chrome Web Store, file URLs, or players inside frames without a matching grant.
 
 ## How it works
 
@@ -111,9 +129,9 @@ npm run check
 npm run package
 ```
 
-The package command writes `release/videotune-2.0.0.zip`. It contains the loadable extension, license and user documentation. Tests and development tools stay in the source repository. The ZIP uses fixed file dates and permissions so repeated packaging of the same files produces the same archive.
+The package command writes `release/videotune-2.1.0.zip`. It contains the loadable extension, the update scripts, license and user documentation. Publish it on a GitHub release tagged with the version, such as `v2.1.0`, along with a `SHA256SUMS` file that lists it. The update scripts look for those names. Tests and development tools stay in the source repository. The ZIP uses fixed file dates and permissions so repeated packaging of the same files produces the same archive.
 
-The automated checks cover syntax, manifest and UI resource paths, permission scope, registration and revocation, teardown, display geometry, video selection, restoration of player styles, and the watch limits.
+The automated checks cover syntax, manifest and UI resource paths, permission scope, registration and revocation, teardown, display geometry, video selection, restoration of player styles, the speed lock, and the watch limits.
 
 ## License
 

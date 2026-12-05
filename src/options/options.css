@@ -18,6 +18,7 @@ h3 { font-size: 15px; line-height: 1.35; }
 .lead { color: var(--ink-2); margin-top: 6px; max-width: 66ch; text-wrap: pretty; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .sub { margin: 28px 0 0; }
+.lead code { font: 500 13px/1 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--raised); padding: 2px 6px; border-radius: 6px; }
 .error { color: var(--stop); font-weight: 550; margin-top: 12px; }
 
 .group { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; margin-top: 18px; padding: 4px 20px; }

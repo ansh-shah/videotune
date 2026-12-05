@@ -14,7 +14,8 @@
   const MODIFIERS = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'CapsLock']);
 
   const state = { global: null, domains: {}, sites: {} };
-  let recording = null; // { action, button }
+  let recording = null; // { action, button, space }
+  let eatSpaceUp = false; // Space was part of a recorded shortcut: keep its release off the button
   let writing = 0;
   let toastTimer = null;
 
@@ -68,7 +69,8 @@
   // -------------------------------------------------------------- shortcuts --
 
   function sameCombo(a, b) {
-    return a.code === b.code && !!a.alt === !!b.alt && !!a.shift === !!b.shift && !!a.ctrl === !!b.ctrl && !!a.meta === !!b.meta;
+    return a.code === b.code && !!a.alt === !!b.alt && !!a.shift === !!b.shift && !!a.ctrl === !!b.ctrl &&
+      !!a.meta === !!b.meta && !!a.hold === !!b.hold;
   }
 
   function keyError(text) {
@@ -109,14 +111,36 @@
     }
   }
 
+  function comboFrom(e, code, hold) {
+    return { code, alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey, hold };
+  }
+
+  /* Space waits like a modifier: another key while it is down records a hold
+   * shortcut, and letting go of it alone records plain Space. */
   function onKeydown(e) {
     if (!recording) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.code === 'Escape') return stopRecording();
     if (MODIFIERS.has(e.code)) return; // bare modifier: keep waiting
-    const combo = { code: e.code, alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey };
-    const { action } = recording;
+    if (e.code === 'Space') {
+      recording.space = true;
+      return;
+    }
+    commit(comboFrom(e, e.code, !!recording.space));
+  }
+
+  function onKeyup(e) {
+    if (e.code !== 'Space' || (!recording && !eatSpaceUp)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    eatSpaceUp = false;
+    if (recording && recording.space) commit(comboFrom(e, 'Space', false));
+  }
+
+  function commit(combo) {
+    const { action, space } = recording;
+    if (space && combo.code !== 'Space') eatSpaceUp = true;
     const taken = ACTIONS.find(([other]) => other !== action && sameCombo(state.global.keybinds[other], combo));
     if (taken) {
       keyError(comboLabel(combo) + ' is already used for "' + taken[1] + '".');
@@ -131,6 +155,7 @@
 
   function wireKeybinds() {
     window.addEventListener('keydown', onKeydown, true);
+    window.addEventListener('keyup', onKeyup, true);
     $('resetKeys').addEventListener('click', function () {
       stopRecording();
       keyError('');
@@ -270,6 +295,7 @@
     brandMark($('brand'));
     wireNav();
     VTX.watchTime.start(flash);
+    VTX.updates.start();
     wireDefaults();
     wireKeybinds();
     load();

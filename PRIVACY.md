@@ -1,6 +1,8 @@
 # Privacy
 
-VideoTune has no analytics, advertising, remote service, or account system. Its code makes no outgoing network requests and does not send video frames, page contents, or browsing records to the developer.
+VideoTune has no analytics, advertising, remote service, or account system. It does not send video frames, page contents, or browsing records to the developer.
+
+The extension makes one kind of network request. When you click **Check for updates** in settings, it asks GitHub's public API for the latest VideoTune release. The update scripts in the extension folder download the release from GitHub only when you run them. GitHub sees those requests the way it sees any visit, including your IP address. Nothing about your settings or viewing is sent.
 
 ## Page access
 

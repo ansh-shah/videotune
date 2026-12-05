@@ -16,6 +16,7 @@
       <a href="#shortcuts">Shortcuts</a>
       <a href="#sites">Sites</a>
       <a href="#displays">Displays</a>
+      <a href="#updates">Updates</a>
     </nav>
     <p class="saved" id="toast" role="status"></p>
   </header>
@@ -165,7 +166,7 @@
 
     <section id="shortcuts" aria-labelledby="shortcutsHeading">
       <div class="section-head"><h2 id="shortcutsHeading">Shortcuts</h2><button type="button" class="btn" id="resetKeys">Reset all</button></div>
-      <p class="lead">Click a shortcut, then press the new keys. Escape cancels.</p>
+      <p class="lead">Click a shortcut, then press the new keys. Escape cancels. Hold Space first for a shortcut that works only while Space or the mouse button is held on the video.</p>
       <p class="error" id="keyError" role="alert" hidden></p>
       <div class="group keys" id="keybinds"></div>
     </section>
@@ -183,6 +184,17 @@
       <p class="lead">Each screen is measured once so aligned video clears the camera notch. Remeasure outside full screen after a scaling change, or if the picture clips at the top.</p>
       <div class="group list" id="displayList"></div>
     </section>
+
+    <section id="updates" aria-labelledby="updatesHeading">
+      <div class="section-head"><h2 id="updatesHeading">Updates</h2><button type="button" class="btn" id="checkUpdates">Check for updates</button></div>
+      <p class="lead">To update, double-click <strong>Update VideoTune</strong> in the VideoTune folder. On Linux, run <code>sh update/update.sh</code> there. It downloads the latest release from GitHub and replaces the files. Then come back and click Reload.</p>
+      <div class="group">
+        <div class="row">
+          <div><h3 id="installedVersion">VideoTune</h3><p id="updateStatus" role="status"></p></div>
+          <button type="button" class="btn" id="reloadExtension" title="Restarts VideoTune and closes this tab">Reload</button>
+        </div>
+      </div>
+    </section>
   </main>
 
   <div class="tip" id="tip" hidden></div>
@@ -194,6 +206,7 @@
   <script src="../common/displays.js"></script>
   <script src="../common/ui.js"></script>
   <script src="watch-time.js"></script>
+  <script src="updates.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

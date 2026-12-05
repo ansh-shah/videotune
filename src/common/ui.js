@@ -13,7 +13,8 @@
     ['zoomOut', 'Zoom out'],
     ['reset', 'Reset framing'],
     ['toggleAutoAlign', 'Toggle auto-align'],
-    ['hideCursorNow', 'Hide the cursor now']
+    ['hideCursorNow', 'Hide the cursor now'],
+    ['toggleSpeedLock', 'Lock or unlock 2× speed']
   ];
 
   const CODE_SYMBOLS = {
@@ -40,7 +41,8 @@
     if (combo.shift) parts.push(isMac ? '⇧' : 'Shift');
     if (combo.meta) parts.push(isMac ? '⌘' : 'Win');
     parts.push(codeLabel(combo.code));
-    return parts.join(isMac ? ' ' : '+');
+    const keys = parts.join(isMac ? ' ' : '+');
+    return combo.hold ? 'Space + ' + keys : keys;
   }
 
   function sendMessage(message) {

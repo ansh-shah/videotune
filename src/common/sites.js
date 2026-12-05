@@ -13,6 +13,7 @@
     'src/content/transform.js',
     'src/content/auto-align.js',
     'src/content/cursor-hide.js',
+    'src/content/speed-lock.js',
     'src/content/keybinds.js'
   ];
   const CONTENT_FILES = playerFiles.concat('src/content/main.js');

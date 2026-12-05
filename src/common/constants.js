@@ -10,7 +10,8 @@
       alt: !!mods.alt,
       shift: !!mods.shift,
       ctrl: !!mods.ctrl,
-      meta: !!mods.meta
+      meta: !!mods.meta,
+      hold: !!mods.hold
     };
   }
 
@@ -23,7 +24,9 @@
     zoomOut: combo('Minus', { alt: true }),
     reset: combo('Digit0', { alt: true }),
     toggleAutoAlign: combo('KeyT', { alt: true }),
-    hideCursorNow: combo('KeyH', { alt: true })
+    hideCursorNow: combo('KeyH', { alt: true }),
+    /* hold: only while Space, or the mouse on the video, is held down. */
+    toggleSpeedLock: combo('KeyB', { hold: true })
   };
 
   const DEFAULT_GLOBAL = {

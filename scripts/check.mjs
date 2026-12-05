@@ -30,6 +30,10 @@ const { contentFilesForHost } = loadSites();
 for (const host of ['www.youtube.com', 'nebula.tv']) {
   for (const file of contentFilesForHost(host)) assert.ok(statSync(resolve(root, file)).isFile(), `Missing ${file}`);
 }
+for (const file of ['update/update.sh', 'Update VideoTune.command']) {
+  assert.ok(statSync(resolve(root, file)).mode & 0o111, `${file} must be executable so it can be double-clicked or run.`);
+}
+for (const file of ['update/update.ps1', 'Update VideoTune.bat']) assert.ok(statSync(resolve(root, file)).isFile(), `Missing ${file}`);
 const sources = walk(resolve(root, 'src'));
 for (const file of sources.filter(file => file.endsWith('.js'))) {
   execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });

@@ -55,7 +55,8 @@
         alt: s && typeof s.alt === 'boolean' ? s.alt : d.alt,
         shift: s && typeof s.shift === 'boolean' ? s.shift : d.shift,
         ctrl: s && typeof s.ctrl === 'boolean' ? s.ctrl : d.ctrl,
-        meta: s && typeof s.meta === 'boolean' ? s.meta : d.meta
+        meta: s && typeof s.meta === 'boolean' ? s.meta : d.meta,
+        hold: s && typeof s.hold === 'boolean' ? s.hold : !!d.hold
       };
     }
     if (isObj(stored)) {
