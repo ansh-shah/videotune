@@ -20,8 +20,6 @@
   let started = false;
   let videoChangeBound = false;
 
-  let hudEl = null;
-  let hudTimer = 0;
 
   function settings() {
     let s = null;
@@ -249,51 +247,6 @@
     if (typeof cb === 'function') changeListeners.push(cb);
   }
 
-  function ensureHud() {
-    if (hudEl && hudEl.isConnected) return hudEl;
-    try {
-      hudEl = document.createElement('div');
-      hudEl.style.cssText = [
-        'position:fixed',
-        'top:18px',
-        'left:18px',
-        'z-index:2147483647',
-        'pointer-events:none',
-        'background:rgba(13,32,36,0.88)',
-        'color:#eff6f1',
-        'font:600 13px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
-        'padding:9px 14px',
-        'border-radius:999px',
-        'border:1px solid rgba(90,209,214,0.4)',
-        'font-variant-numeric:tabular-nums',
-        'opacity:0',
-        'transition:opacity 200ms ease',
-        'margin:0',
-        'letter-spacing:0.2px'
-      ].join(';');
-      (document.body || document.documentElement).appendChild(hudEl);
-    } catch (e) {
-      hudEl = null;
-    }
-    return hudEl;
-  }
-
-  function showHud(text) {
-    const el = ensureHud();
-    if (!el) return;
-    try {
-      el.textContent = String(text);
-      el.style.opacity = '1';
-      if (hudTimer) clearTimeout(hudTimer);
-      hudTimer = setTimeout(function () {
-        hudTimer = 0;
-        if (hudEl) hudEl.style.opacity = '0';
-      }, 700);
-    } catch (e) {
-      /* ignore */
-    }
-  }
-
   function init(settingsGetter) {
     if (typeof settingsGetter === 'function') getSettings = settingsGetter;
     if (started) return;
@@ -333,18 +286,6 @@
     if (transformedVideo) states.delete(transformedVideo);
     if (cur && cur !== transformedVideo) { revert(cur); states.delete(cur); }
     transformedVideo = null;
-    if (hudTimer) {
-      clearTimeout(hudTimer);
-      hudTimer = 0;
-    }
-    if (hudEl) {
-      try {
-        if (hudEl.parentNode) hudEl.parentNode.removeChild(hudEl);
-      } catch (e) {
-        /* ignore */
-      }
-      hudEl = null;
-    }
     /* `changeListeners` is deliberately kept: subscribers bind once for the
      * life of the page and never re-subscribe, and emitUserChange() only runs
      * from user actions that are themselves gated on a started module. */
@@ -363,7 +304,6 @@
     setBaseY: setBaseY,
     getState: getState,
     onUserChange: onUserChange,
-    showHud: showHud,
     init: init,
     teardown: teardown
   };

@@ -14,11 +14,14 @@
     ['reset', 'Reset framing'],
     ['toggleAutoAlign', 'Toggle auto-align'],
     ['hideCursorNow', 'Hide the cursor now'],
-    ['toggleSpeedLock', 'Lock or unlock 2× speed']
+    ['toggleSpeedLock', 'Lock or unlock speed'],
+    ['speedUp', 'Speed up'],
+    ['speedDown', 'Slow down']
   ];
 
   const CODE_SYMBOLS = {
     ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Equal: '=', Minus: '−',
+    Period: '.', Comma: ',', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Backquote: '`',
     Space: 'Space', Escape: 'Esc', Enter: 'Return', Backspace: 'Delete', Tab: 'Tab'
   };
 

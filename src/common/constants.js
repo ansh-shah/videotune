@@ -26,7 +26,9 @@
     toggleAutoAlign: combo('KeyT', { alt: true }),
     hideCursorNow: combo('KeyH', { alt: true }),
     /* hold: only while Space, or the mouse on the video, is held down. */
-    toggleSpeedLock: combo('KeyB', { hold: true })
+    toggleSpeedLock: combo('KeyB', { hold: true }),
+    speedUp: combo('Period', { alt: true }),
+    speedDown: combo('Comma', { alt: true })
   };
 
   const DEFAULT_GLOBAL = {
@@ -35,6 +37,9 @@
     cursorIdleMs: 2000,
     zoomStep: 0.1,
     moveStepPx: 25,
+    lockRate: 2,
+    speedStep: 0.1,
+    speedCarryOver: true,
     keybinds: DEFAULT_KEYBINDS
   };
 

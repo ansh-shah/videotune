@@ -33,9 +33,12 @@
     }
   }
 
-  function hud(text) {
+  /* The speed notes stay up 35% longer than the rest. */
+  const SPEED_NOTE_MS = Math.round(700 * 1.35);
+
+  function hud(text, ms) {
     try {
-      VTX.transform.showHud(text);
+      if (VTX.hud) VTX.hud.show(text, ms);
     } catch (e) {
       /* ignore */
     }
@@ -43,6 +46,16 @@
 
   function rateLabel(rate) {
     return Math.round(rate * 100) / 100 + '×';
+  }
+
+  function speedText(rate) {
+    return rate === 1 ? 'Normal speed' : rateLabel(rate) + ' speed';
+  }
+
+  function stepSpeed(dir) {
+    if (!VTX.speedLock) return;
+    const result = VTX.speedLock.step(dir);
+    if (result) hud(speedText(result.rate));
   }
 
   function zoomHud() {
@@ -107,8 +120,14 @@
       if (!VTX.speedLock) return;
       const result = VTX.speedLock.toggle(info);
       if (!result) return;
-      if (result.locked) VTX.speedLock.showNote(rateLabel(result.rate) + ' speed locked');
-      else VTX.speedLock.showNote(result.rate === 1 ? 'Normal speed' : rateLabel(result.rate) + ' speed');
+      if (result.locked) hud(rateLabel(result.rate) + ' speed locked', SPEED_NOTE_MS);
+      else hud(speedText(result.rate), SPEED_NOTE_MS);
+    },
+    speedUp: function () {
+      stepSpeed(1);
+    },
+    speedDown: function () {
+      stepSpeed(-1);
     }
   };
 
@@ -167,7 +186,7 @@
       /* ignore */
     }
     try {
-      if (VTX.speedLock) VTX.speedLock.init();
+      if (VTX.speedLock) VTX.speedLock.init(getEff);
     } catch (e) {
       /* ignore */
     }
@@ -210,6 +229,7 @@
     tearDown(VTX.videoFinder);
     tearDown(VTX.keybinds);
     tearDown(VTX.speedLock);
+    tearDown(VTX.hud);
     tearDown(VTX.cursorHide);
     tearDown(VTX.autoAlign);
   }

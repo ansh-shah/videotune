@@ -13,6 +13,7 @@
     <nav aria-label="Settings">
       <a href="#watch-time">Watch time</a>
       <a href="#framing">Framing and cursor</a>
+      <a href="#speed">Playback speed</a>
       <a href="#shortcuts">Shortcuts</a>
       <a href="#sites">Sites</a>
       <a href="#displays">Displays</a>
@@ -160,6 +161,25 @@
         <div class="row">
           <div><label for="cursorIdleMs">Idle time before hiding</label></div>
           <div class="slider"><input type="range" class="line" id="cursorIdleMs" min="500" max="10000" step="100"><output for="cursorIdleMs"></output></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="speed" aria-labelledby="speedHeading">
+      <h2 id="speedHeading">Playback speed</h2>
+      <p class="lead">Hold Space or the mouse button on the video and press B to lock a speed. Press Alt + . to speed up and Alt + , to slow down. You can change these keys under Shortcuts. VideoTune sets the speed on the video itself, so the player's own speed menu doesn't change. Picking a speed in that menu hands control back to the player.</p>
+      <div class="group">
+        <div class="row">
+          <div><label for="lockRate">Locked speed</label><p>The speed Space + B holds.</p></div>
+          <div class="slider"><input type="range" class="line" id="lockRate" min="50" max="400" step="10"><output for="lockRate"></output></div>
+        </div>
+        <div class="row">
+          <div><label for="speedStep">Speed step</label><p>How much each speed-up or slow-down press changes the speed.</p></div>
+          <div class="slider"><input type="range" class="line" id="speedStep" min="5" max="100" step="5"><output for="speedStep"></output></div>
+        </div>
+        <div class="row">
+          <div><h3 id="carryLabel">Keep the speed for the next video</h3><p>When another video starts in the same tab, VideoTune sets your speed again. Off: each new video starts at the player's own speed.</p></div>
+          <label class="switch"><input type="checkbox" id="speedCarryOver" aria-labelledby="carryLabel"><span></span></label>
         </div>
       </div>
     </section>

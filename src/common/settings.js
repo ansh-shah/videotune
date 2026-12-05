@@ -111,6 +111,9 @@
       cursorIdleMs: g.cursorIdleMs,
       zoomStep: g.zoomStep,
       moveStepPx: g.moveStepPx,
+      lockRate: g.lockRate,
+      speedStep: g.speedStep,
+      speedCarryOver: g.speedCarryOver,
       keybinds: g.keybinds
     };
   }

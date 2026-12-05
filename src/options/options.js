@@ -8,9 +8,11 @@
   const SLIDERS = {
     zoomStep: { read: v => v / 100, show: v => Math.round(v * 100), label: v => Math.round(v * 100) + '%' },
     moveStepPx: { read: v => v, show: v => v, label: v => v + ' px' },
-    cursorIdleMs: { read: v => v, show: v => v, label: v => v / 1000 + ' s' }
+    cursorIdleMs: { read: v => v, show: v => v, label: v => v / 1000 + ' s' },
+    lockRate: { read: v => v / 100, show: v => Math.round(v * 100), label: v => +v.toFixed(2) + '×' },
+    speedStep: { read: v => v / 100, show: v => Math.round(v * 100), label: v => +v.toFixed(2) + '×' }
   };
-  const SWITCHES = ['cursorHideDefault', 'autoAlignDefault'];
+  const SWITCHES = ['cursorHideDefault', 'autoAlignDefault', 'speedCarryOver'];
   const MODIFIERS = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight', 'CapsLock']);
 
   const state = { global: null, domains: {}, sites: {} };

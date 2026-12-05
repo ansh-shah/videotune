@@ -1,9 +1,11 @@
-/* Speed lock: keeps the active video at 2× until it is toggled off.
+/* Playback speed: the speed lock and the faster / slower steps.
  *
  * YouTube's own hold-for-2× puts a "2×" badge over the top of the player and
- * lasts only as long as the hold. This sets the video element's speed
- * directly, so YouTube shows nothing, and it stays until the shortcut is
- * pressed again, the video changes, or someone picks another speed.
+ * lasts only as long as the hold. VideoTune sets the video element's speed
+ * directly instead, so YouTube shows no badge, and holds it at that "target"
+ * speed until you change it with VideoTune again or pick a speed in the
+ * player's own menu. With "Keep the speed for the next video" on, the target
+ * also carries over when the tab moves to another video.
  */
 (function () {
   'use strict';
@@ -13,44 +15,57 @@
   /* Re-injection: keep the existing instance (see video-finder.js). */
   if (VTX.speedLock) return;
 
-  const LOCK_RATE = 2;
-  /* When a hold ends, YouTube puts its own speed back. Speed changes during a
-   * hold and for this long after one are undone; later ones end the lock. */
-  const SETTLE_MS = 1500;
-  /* How long the speed note stays up: the corner HUD's 700 ms plus 35%. */
-  const NOTE_MS = 945;
-  /* Copied from YouTube's .ytp-speedmaster-user-edu pill (www-player.css). */
-  const NOTE_STYLE = [
-    'position:fixed',
-    'z-index:2147483647',
-    'pointer-events:none',
-    'transform:translateX(-50%)',
-    'box-sizing:border-box',
-    'display:block',
-    'height:32px',
-    'margin:0',
-    'padding:6px 16px',
-    'border-radius:18px',
-    'background:rgba(0,0,0,0.6)',
-    '-webkit-backdrop-filter:blur(16px)',
-    'backdrop-filter:blur(16px)',
-    'color:#eee',
-    'font:500 14px/20px "YouTube Noto",Roboto,Arial,Helvetica,sans-serif',
-    '-webkit-font-smoothing:antialiased',
-    'white-space:nowrap',
-    'opacity:0',
-    'transition:opacity 200ms ease'
-  ].join(';');
+  const C = VTX.constants;
 
-  let lock = null; // { video, base }
-  let guardUntil = 0;
+  /* When a hold ends, YouTube puts its own speed back. Speed changes during a
+   * hold and for this long after one, or after VideoTune sets a speed, are
+   * undone; later ones hand the speed back to the page. */
+  const SETTLE_MS = 1500;
+  /* A new video can take a while to start, and YouTube applies its own speed
+   * somewhere along the way. Undo speed changes until it plays, or this long. */
+  const LOAD_SETTLE_MS = 5000;
+  const MIN_RATE = 0.1;
+  const MAX_RATE = 16;
+
+  let getSettings = null;
   let started = false;
   let videoChangeBound = false;
-  let noteEl = null;
-  let noteTimer = 0;
+
+  let target = null; // the speed VideoTune is holding, or null when the page's own speed applies
+  let lock = null; // while locked: { base, after }. base: speed to unlock to. after: VideoTune speed to resume, or null
+  let video = null; // the element being held at target
+  let original = 1; // the element's speed before VideoTune took over, put back on teardown
+  let originalDefault = 1;
+  let guardUntil = 0;
+  let loadingUntil = 0;
 
   function now() {
     return Date.now();
+  }
+
+  function round(rate) {
+    return Math.round(rate * 100) / 100;
+  }
+
+  function validRate(rate) {
+    const n = Number(rate);
+    return isFinite(n) && n >= MIN_RATE && n <= MAX_RATE ? round(n) : null;
+  }
+
+  function options() {
+    let s = null;
+    try {
+      s = typeof getSettings === 'function' ? getSettings() : null;
+    } catch (e) {
+      s = null;
+    }
+    const d = C.DEFAULT_GLOBAL;
+    const step = s ? Number(s.speedStep) : NaN;
+    return {
+      lockRate: validRate(s && s.lockRate) || d.lockRate,
+      speedStep: isFinite(step) && step > 0 && step <= 4 ? step : d.speedStep,
+      carryOver: s && typeof s.speedCarryOver === 'boolean' ? s.speedCarryOver : d.speedCarryOver
+    };
   }
 
   function activeVideo() {
@@ -62,162 +77,189 @@
   }
 
   function settling() {
+    const t = now();
+    if (t < guardUntil || t < loadingUntil) return true;
     const kb = VTX.keybinds;
     try {
       if (kb && kb.isHolding()) return true;
-      if (kb && now() < kb.lastRelease() + SETTLE_MS) return true;
+      if (kb && t < kb.lastRelease() + SETTLE_MS) return true;
     } catch (e) {
       /* keybinds unavailable */
     }
-    return now() < guardUntil;
+    return false;
   }
 
-  function setRate(video, rate) {
+  function setRate(el, rate) {
     try {
-      video.playbackRate = rate;
+      el.playbackRate = rate;
     } catch (e) {
       /* ignore */
+    }
+  }
+
+  function apply() {
+    if (!video || target === null) return;
+    setRate(video, target);
+    /* A new source starts at defaultPlaybackRate, so the next video begins
+     * at the target before the page applies its own speed. */
+    if (options().carryOver) {
+      try {
+        video.defaultPlaybackRate = target;
+      } catch (e) {
+        /* ignore */
+      }
     }
   }
 
   function onRateChange() {
-    if (!lock) return;
-    const video = lock.video;
-    if (video.playbackRate === LOCK_RATE) return;
-    if (settling()) setRate(video, LOCK_RATE);
-    else release(false); // someone chose another speed: keep theirs
+    if (target === null || !video || video.playbackRate === target) return;
+    if (settling()) setRate(video, target);
+    else stop(null); // someone chose another speed: keep theirs
   }
 
-  /* A new source resets the element's speed (YouTube reuses one element
-   * between videos), so the lock ends with the video it was set on. */
   function onLoadStart() {
-    release(false);
+    if (target === null) return;
+    if (!options().carryOver) {
+      stop(null); // the new source already reset the speed
+      return;
+    }
+    loadingUntil = now() + LOAD_SETTLE_MS;
+    apply();
   }
 
-  function engage(video, base) {
-    lock = { video: video, base: base };
+  function onPlaying() {
+    if (!loadingUntil) return;
+    loadingUntil = 0;
     guardUntil = now() + SETTLE_MS;
-    try {
-      video.addEventListener('ratechange', onRateChange);
-      video.addEventListener('loadstart', onLoadStart);
-    } catch (e) {
-      /* ignore */
-    }
-    setRate(video, LOCK_RATE);
+    apply();
   }
 
-  function release(restore) {
-    const current = lock;
-    if (!current) return;
-    lock = null;
+  function attach(el) {
+    if (video === el) return;
+    detach();
+    video = el;
     try {
-      current.video.removeEventListener('ratechange', onRateChange);
-      current.video.removeEventListener('loadstart', onLoadStart);
+      el.addEventListener('ratechange', onRateChange);
+      el.addEventListener('loadstart', onLoadStart);
+      el.addEventListener('playing', onPlaying);
     } catch (e) {
       /* ignore */
     }
-    if (restore && current.video.isConnected) setRate(current.video, current.base);
+  }
+
+  function detach() {
+    const el = video;
+    if (!el) return;
+    video = null;
+    try {
+      el.removeEventListener('ratechange', onRateChange);
+      el.removeEventListener('loadstart', onLoadStart);
+      el.removeEventListener('playing', onPlaying);
+      if (el.defaultPlaybackRate !== originalDefault) el.defaultPlaybackRate = originalDefault;
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  /** Hold `el` at `rate`. `from` is the speed it had before VideoTune. */
+  function hold(el, rate, from) {
+    if (target === null || video !== el) {
+      original = from > 0 ? from : 1;
+      originalDefault = el.defaultPlaybackRate > 0 ? el.defaultPlaybackRate : 1;
+    }
+    attach(el);
+    target = rate;
+    guardUntil = now() + SETTLE_MS;
+    loadingUntil = 0;
+    apply();
+  }
+
+  /** Stop holding the speed; optionally set `restoreTo` on the way out. */
+  function stop(restoreTo) {
+    const el = video;
+    target = null;
+    lock = null;
+    loadingUntil = 0;
+    detach();
+    if (el && restoreTo !== null && restoreTo !== undefined && el.isConnected) setRate(el, restoreTo);
   }
 
   /**
-   * Called by the shortcut. `info.hold` is the speed and play state noted when
+   * The lock shortcut. `info.hold` is the speed and play state noted when
    * Space or the mouse went down, before YouTube's own 2× could kick in.
-   * Returns { locked, rate } for the HUD, or null when nothing changed.
+   * Returns { locked, rate } for the note, or null when nothing changed.
    */
   function toggle(info) {
     if (!started || (info && info.repeat)) return null;
-    const video = activeVideo();
-    if (lock && (lock.video === video || !video)) {
-      const base = lock.base;
-      release(true);
-      return { locked: false, rate: base };
+    const el = activeVideo();
+    if (lock) {
+      const current = lock;
+      lock = null;
+      const holder = el || video;
+      if (current.after !== null && holder) {
+        hold(holder, current.after, original);
+        return { locked: false, rate: current.after };
+      }
+      stop(current.base);
+      return { locked: false, rate: current.base };
     }
-    release(true); // a lock left on a player that is no longer active
-    if (!video) return null;
-    const held = info && info.hold && info.hold.video === video ? info.hold : null;
-    let base = held ? held.rate : video.playbackRate;
-    if (!(base > 0) || base === LOCK_RATE) base = 1;
-    engage(video, base);
-    return { locked: true, rate: LOCK_RATE };
+    if (!el) return null;
+    const rate = options().lockRate;
+    const held = info && info.hold && info.hold.video === el ? info.hold : null;
+    const before = held ? held.rate : el.playbackRate;
+    const after = target !== null && video === el ? target : null;
+    let base = after !== null ? after : before > 0 ? before : 1;
+    if (base === rate && rate !== 1) base = 1;
+    const keepOriginal = after !== null ? original : null;
+    lock = { base: base, after: after !== null && after !== rate ? after : null };
+    hold(el, rate, before > 0 ? before : 1);
+    if (keepOriginal !== null) original = keepOriginal;
+    return { locked: true, rate: rate };
+  }
+
+  /** The faster / slower shortcuts: dir is 1 or -1. Returns { rate } or null. */
+  function step(dir) {
+    if (!started) return null;
+    const el = activeVideo();
+    if (!el) return null;
+    const holding = target !== null && video === el;
+    const from = holding ? target : el.playbackRate > 0 ? el.playbackRate : 1;
+    const next = Math.min(MAX_RATE, Math.max(MIN_RATE, round(from + dir * options().speedStep)));
+    const keepOriginal = holding ? original : null;
+    lock = null; // stepping leaves the lock behind
+    hold(el, next, from);
+    if (keepOriginal !== null) original = keepOriginal;
+    return { rate: next };
   }
 
   function isLocked() {
     return !!lock;
   }
 
-  /* The note goes where YouTube puts its own 2× pill: 20 px below the top of
-   * the player, centred on it. In full screen it has to live inside the
-   * full screen element, or the browser won't draw it. */
-  function noteHost(video) {
-    let fs = null;
-    try {
-      fs = document.fullscreenElement;
-    } catch (e) {
-      fs = null;
-    }
-    if (fs && String(fs.tagName).toLowerCase() === 'video') fs = null; // can't hold children
-    let box = fs;
-    if (!box && video) {
-      try {
-        box = (video.closest && video.closest('.html5-video-player')) || video.parentElement || video;
-      } catch (e) {
-        box = null;
-      }
-    }
-    return { mount: fs || document.body || document.documentElement, box: box };
+  function getTarget() {
+    return target;
   }
 
-  function showNote(text) {
-    if (!started) return;
-    try {
-      const host = noteHost((lock && lock.video) || activeVideo());
-      if (!noteEl) {
-        noteEl = document.createElement('div');
-        noteEl.style.cssText = NOTE_STYLE;
-      }
-      if (noteEl.parentNode !== host.mount) host.mount.appendChild(noteEl);
-      const vw = window.innerWidth || 0;
-      let left = vw / 2;
-      let top = 0;
-      if (host.box && typeof host.box.getBoundingClientRect === 'function') {
-        const r = host.box.getBoundingClientRect();
-        if (r.width > 0) left = Math.min(Math.max(r.left + r.width / 2, 0), vw || Infinity);
-        top = Math.max(r.top, 0);
-      }
-      noteEl.style.left = Math.round(left) + 'px';
-      noteEl.style.top = Math.round(top + 20) + 'px';
-      noteEl.textContent = String(text);
-      noteEl.style.opacity = '1';
-      if (noteTimer) clearTimeout(noteTimer);
-      noteTimer = setTimeout(function () {
-        noteTimer = 0;
-        if (noteEl) noteEl.style.opacity = '0';
-      }, NOTE_MS);
-    } catch (e) {
-      /* ignore */
-    }
-  }
-
-  function removeNote() {
-    if (noteTimer) clearTimeout(noteTimer);
-    noteTimer = 0;
-    try {
-      if (noteEl && noteEl.parentNode) noteEl.parentNode.removeChild(noteEl);
-    } catch (e) {
-      /* ignore */
-    }
-    noteEl = null;
-  }
-
-  function init() {
+  function init(settingsGetter) {
+    if (typeof settingsGetter === 'function') getSettings = settingsGetter;
     if (started) return;
     started = true;
     if (videoChangeBound) return;
     try {
-      VTX.videoFinder.onVideoChange(function (video) {
-        /* Bound once for the life of the page; must stay inert while torn down. */
-        if (!started || !lock || !video || lock.video === video) return;
-        release(true);
+      VTX.videoFinder.onVideoChange(function (el) {
+        /* Bound once for the life of the page; must stay inert while torn down.
+         * The finder can blink to null; that is not a new player. */
+        if (!started || target === null || !el || el === video) return;
+        if (!options().carryOver) {
+          stop(lock ? lock.base : original);
+          return;
+        }
+        const keep = target;
+        const keepOriginal = original;
+        detach();
+        hold(el, keep, el.playbackRate > 0 ? el.playbackRate : 1);
+        original = keepOriginal;
+        loadingUntil = now() + LOAD_SETTLE_MS;
       });
       videoChangeBound = true;
     } catch (e) {
@@ -226,17 +268,15 @@
   }
 
   function teardown() {
-    release(true);
-    removeNote();
+    if (target !== null) stop(original);
     started = false;
   }
 
   VTX.speedLock = {
-    LOCK_RATE: LOCK_RATE,
-    NOTE_MS: NOTE_MS,
     toggle: toggle,
+    step: step,
     isLocked: isLocked,
-    showNote: showNote,
+    getTarget: getTarget,
     init: init,
     teardown: teardown
   };

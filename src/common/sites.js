@@ -10,6 +10,7 @@
     'src/common/sites.js',
     'src/common/displays.js',
     'src/content/video-finder.js',
+    'src/content/hud.js',
     'src/content/transform.js',
     'src/content/auto-align.js',
     'src/content/cursor-hide.js',

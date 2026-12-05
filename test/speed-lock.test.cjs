@@ -33,6 +33,12 @@ function video(rate = 1) {
   return Object.assign(el, {
     isConnected: true,
     paused: false,
+    defaultPlaybackRate: 1,
+    /* A new source: the browser resets the speed to the default, as the spec says. */
+    loadNext() {
+      this.playbackRate = this.defaultPlaybackRate;
+      el.dispatch('loadstart', {});
+    },
     play() { this.paused = false; return Promise.resolve(); },
     pause() { this.paused = true; },
     getBoundingClientRect() { return { left: 0, top: 0, right: 800, bottom: 450 }; }
@@ -49,7 +55,7 @@ function key(code, extra = {}) {
   };
 }
 
-function page({ binds } = {}) {
+function page({ binds, settings = {} } = {}) {
   let clock = 1_000_000;
   let current = null;
   let onVideoChange = null;
@@ -62,12 +68,14 @@ function page({ binds } = {}) {
   load(ctx, 'src/content/speed-lock.js');
   load(ctx, 'src/content/keybinds.js');
   const { speedLock, keybinds } = ctx.VTX;
-  speedLock.init();
+  speedLock.init(() => settings);
   const actions = {
     toggleSpeedLock(info) {
       const result = speedLock.toggle(info);
       if (result) huds.push(result);
-    }
+    },
+    speedUp() { huds.push(speedLock.step(1)); },
+    speedDown() { huds.push(speedLock.step(-1)); }
   };
   keybinds.init(() => ({ keybinds: binds || ctx.VTX.constants.DEFAULT_KEYBINDS }), actions);
   return {
@@ -185,16 +193,19 @@ test('choosing another speed later ends the lock and keeps that speed', async ()
   assert.equal(app.speedLock.isLocked(), false);
 });
 
-test('a new video or a different player ends the lock', async () => {
-  const app = page();
+test('with carry-over off, a new video or a different player ends the lock', async () => {
+  const app = page({ settings: { speedCarryOver: false } });
   const v = video();
   app.select(v);
   app.keydown('Space');
   app.keydown('KeyB');
   app.keyup('Space');
   await settle();
-  v.dispatch('loadstart', {});
+  assert.equal(v.defaultPlaybackRate, 1, 'the element default is left alone');
+  v.loadNext();
+  await settle();
   assert.equal(app.speedLock.isLocked(), false);
+  assert.equal(v.playbackRate, 1, 'the next video starts at the player speed');
   assert.equal(v.count('ratechange'), 0);
 
   app.keydown('Space');
@@ -208,6 +219,107 @@ test('a new video or a different player ends the lock', async () => {
   app.select(other);
   assert.equal(app.speedLock.isLocked(), false);
   assert.equal(v.playbackRate, 1, 'the old player gets its speed back');
+});
+
+test('by default the speed carries over to the next video, even when the player resets it', async () => {
+  const app = page();
+  const v = video();
+  app.select(v);
+  app.keydown('Space');
+  app.keydown('KeyB');
+  app.keyup('Space');
+  await settle();
+  assert.equal(v.defaultPlaybackRate, 2, 'new sources start at the locked speed');
+  app.advance(10_000);
+  v.loadNext();
+  assert.equal(v.playbackRate, 2, 'the browser starts the next video at the locked speed');
+  app.advance(1000);
+  v.playbackRate = 1; // YouTube applies its own speed while the video loads
+  await settle();
+  assert.equal(v.playbackRate, 2);
+  v.dispatch('playing', {});
+  app.advance(10_000);
+  v.playbackRate = 1.5; // later, a pick from the player's menu wins
+  await settle();
+  assert.equal(v.playbackRate, 1.5);
+  assert.equal(app.speedLock.isLocked(), false);
+  assert.equal(v.defaultPlaybackRate, 1, 'the element default is put back');
+});
+
+test('by default the speed follows the tab to a different player', async () => {
+  const app = page();
+  const v = video();
+  app.select(v);
+  app.keydown('KeyS', { altKey: false }); // unrelated key
+  app.keydown('Period', { altKey: true });
+  app.keydown('Period', { altKey: true });
+  await settle();
+  const other = video();
+  app.select(other);
+  await settle();
+  assert.equal(other.playbackRate, 1.2);
+  assert.equal(v.defaultPlaybackRate, 1, 'the old player is let go');
+});
+
+test('Alt + . and Alt + , step by 0.1 from the current speed, and stepping leaves the lock', async () => {
+  const app = page();
+  const v = video(1.25);
+  app.select(v);
+  assert.equal(app.keydown('Period', { altKey: true }).defaultPrevented, true);
+  await settle();
+  assert.equal(v.playbackRate, 1.35);
+  app.keydown('Comma', { altKey: true });
+  app.keydown('Comma', { altKey: true });
+  app.keydown('Comma', { altKey: true });
+  await settle();
+  assert.equal(v.playbackRate, 1.05, 'no floating point drift');
+  app.keydown('Space');
+  app.keydown('KeyB');
+  app.keyup('Space');
+  await settle();
+  assert.equal(v.playbackRate, 2);
+  app.keydown('Period', { altKey: true });
+  await settle();
+  assert.equal(v.playbackRate, 2.1);
+  assert.equal(app.speedLock.isLocked(), false);
+  assert.equal(app.keydown('Period').defaultPrevented, false, 'plain . is left to the page');
+});
+
+test('the lock speed and the step come from settings, and unlocking resumes a stepped speed', async () => {
+  const app = page({ settings: { lockRate: 3.5, speedStep: 0.25 } });
+  const v = video();
+  app.select(v);
+  app.keydown('Period', { altKey: true });
+  await settle();
+  assert.equal(v.playbackRate, 1.25);
+  app.keydown('Space');
+  app.keydown('KeyB');
+  app.keyup('Space');
+  await settle();
+  assert.equal(v.playbackRate, 3.5);
+  app.advance(5000);
+  app.keydown('Space');
+  app.keydown('KeyB');
+  app.keyup('Space');
+  await settle();
+  assert.equal(v.playbackRate, 1.25);
+  assert.equal(app.speedLock.getTarget(), 1.25, 'still holding the stepped speed');
+  assert.deepEqual(app.huds.map(h => h.rate), [1.25, 3.5, 1.25]);
+});
+
+test('steps stop at the browser limits', async () => {
+  const app = page({ settings: { speedStep: 1 } });
+  const v = video(15.5);
+  app.select(v);
+  app.keydown('Period', { altKey: true });
+  await settle();
+  assert.equal(v.playbackRate, 16);
+  const low = page({ settings: { speedStep: 1 } });
+  const slow = video(0.3);
+  low.select(slow);
+  low.keydown('Comma', { altKey: true });
+  await settle();
+  assert.equal(slow.playbackRate, 0.1);
 });
 
 test('starting at 2× locks 2× and unlocks to 1×, and key repeat does not flip the lock', async () => {
@@ -264,64 +376,4 @@ test('saved shortcuts without the hold flag still load, and the new action gets 
     assert.equal(data.global.keybinds.toggleSpeedLock.code, 'KeyB');
     assert.equal(data.global.keybinds.toggleSpeedLock.hold, true);
   });
-});
-
-function element(tag) {
-  return {
-    tagName: tag.toUpperCase(), style: {}, children: [], parentNode: null, textContent: '',
-    appendChild(child) { child.parentNode?.removeChild(child); child.parentNode = this; this.children.push(child); return child; },
-    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; }
-  };
-}
-
-function notePage() {
-  const timers = [];
-  const body = element('body');
-  const fullscreen = element('div');
-  fullscreen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1600, right: 1600, bottom: 900 });
-  const player = element('div');
-  player.getBoundingClientRect = () => ({ left: 100, top: 56, width: 800, right: 900, bottom: 506 });
-  const document = { body, fullscreenElement: null, createElement: element };
-  const ctx = context({
-    document, window: { innerWidth: 1600, addEventListener() {}, removeEventListener() {} },
-    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }
-  });
-  load(ctx, 'src/common/constants.js');
-  const v = video();
-  v.closest = selector => (selector === '.html5-video-player' ? player : null);
-  ctx.VTX.videoFinder = { getActiveVideo: () => v, onVideoChange() {} };
-  load(ctx, 'src/content/speed-lock.js');
-  ctx.VTX.speedLock.init();
-  return { ctx, document, body, fullscreen, timers, speedLock: ctx.VTX.speedLock };
-}
-
-test('the speed note sits 20 px below the top centre of the player and stays 35% longer than the corner HUD', () => {
-  const app = notePage();
-  app.speedLock.showNote('2× speed locked');
-  const note = app.body.children[0];
-  assert.equal(note.textContent, '2× speed locked');
-  assert.equal(note.style.left, '500px');
-  assert.equal(note.style.top, '76px');
-  assert.match(note.style.cssText, /background:rgba\(0,0,0,0\.6\)/);
-  assert.match(note.style.cssText, /translateX\(-50%\)/);
-  assert.equal(note.style.opacity, '1');
-  const hide = app.timers.at(-1);
-  assert.equal(hide.ms, 945);
-  assert.equal(hide.ms, Math.round(700 * 1.35));
-  hide.fn();
-  assert.equal(note.style.opacity, '0');
-});
-
-test('in full screen the note moves inside the full screen element and centres on the screen', () => {
-  const app = notePage();
-  app.speedLock.showNote('2× speed locked');
-  app.document.fullscreenElement = app.fullscreen;
-  app.speedLock.showNote('Normal speed');
-  const note = app.fullscreen.children[0];
-  assert.ok(note, 'drawn inside the full screen element');
-  assert.equal(app.body.children.length, 0);
-  assert.equal(note.style.left, '800px');
-  assert.equal(note.style.top, '20px');
-  app.speedLock.teardown();
-  assert.equal(app.fullscreen.children.length, 0);
 });

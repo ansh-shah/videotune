@@ -8,7 +8,7 @@ On a notched Mac display, auto-align can place full screen video below the camer
 
 ## Install
 
-Download `videotune-2.1.0.zip` from the [latest release](https://github.com/ansh-shah/videotune/releases/latest) and extract it. You do not need Node.js to use the extension. A git clone of the source also loads, but the update script won't run in one, so use `git pull` there instead.
+Download `videotune-2.2.0.zip` from the [latest release](https://github.com/ansh-shah/videotune/releases/latest) and extract it. You do not need Node.js to use the extension. A git clone of the source also loads, but the update script won't run in one, so use `git pull` there instead.
 
 1. Open `chrome://extensions`.
 2. Turn on **Developer mode**.
@@ -26,7 +26,7 @@ Chrome won't let an extension loaded this way replace its own files, so updates 
 
 The script downloads the latest release from GitHub, checks it against the release's `SHA256SUMS` file, and copies its files over the folder. Files that aren't part of the release stay where they are. It changes nothing if the folder is already up to date, if the download doesn't match its checksum, or if the folder is a git checkout. **Check for updates** in settings tells you whether a newer release is out.
 
-The first time you open the Mac file, macOS may refuse because the file came from the internet. Control-click it and choose **Open**, or allow it under **Privacy & Security** in System Settings. Windows may also ask you to confirm the first run. Release 2.0.0 and earlier don't include the update files, so moving to 2.1.0 takes one manual install. The script handles updates after that.
+The first time you open the Mac file, macOS may refuse because the file came from the internet. Control-click it and choose **Open**, or allow it under **Privacy & Security** in System Settings. Windows may also ask you to confirm the first run. Release 2.0.0 and earlier don't include the update files, so moving off 2.0.0 takes one manual install. From 2.1.0 on, the script handles updates.
 
 ## Choose where it runs
 
@@ -52,19 +52,22 @@ The popup has a pad that stands for your screen. Drag the picture to move the vi
 | Reset framing | `Alt` + `0` |
 | Toggle auto-align | `Alt` + `T` |
 | Hide the cursor now | `Alt` + `H` |
-| Lock or unlock 2× speed | Hold `Space`, press `B` |
+| Lock or unlock speed | Hold `Space`, press `B` |
+| Speed up / slow down | `Alt` + `.` / `Alt` + `,` |
 
-On a Mac keyboard, `Alt` is **Option**. You can change every binding in settings if a site or the browser uses the same keys. Shortcuts ignore text fields and editable content.
+On a Mac keyboard, `Alt` is **Option**. You can change every binding in settings if a site or the browser uses the same keys. Shortcuts ignore text fields and editable content. After each shortcut, a short note in the style of YouTube's 2× pill appears at the top center of the player, including in full screen.
 
 Within each permitted frame, VideoTune chooses the video with the largest visible area. A playing video wins when two candidates have the same area. Cross-origin frames need their own matching permission.
 
 Pan and zoom reset on page reload. Switching to another player clears the previous player's adjustment. Resetting manual framing keeps any active auto-align offset. Turning a site off restores the inline transform and transform origin that the player had before VideoTune changed them.
 
-## Locked 2× speed
+## Playback speed
 
-YouTube plays at 2× while you hold Space or hold the mouse button on the video, and shows a "2×" badge at the top of the player until you let go. To keep 2× after you let go, press `B` during the hold. VideoTune sets the speed on the video itself, so YouTube shows no badge. A short note in YouTube's gray pill style appears at the top center of the player for about a second instead. Hold and press `B` again to go back to the speed you had before. The same gesture works on other enabled sites.
+YouTube plays at 2× while you hold Space or hold the mouse button on the video, and shows a "2×" badge at the top of the player until you let go. To keep the faster speed after you let go, press `B` during the hold. VideoTune sets the speed on the video itself, so YouTube shows no badge. Hold and press `B` again to return to the speed you had before. The locked speed is 2× unless you change it under **Playback speed** in settings, where it goes from 0.5× to 4× in steps of 0.1×.
 
-The lock ends when the video changes or when you pick another speed in the player. If a quick Space + `B` would have paused or played the video, VideoTune puts it back the way it was. In settings, hold Space before the second key to record another Space shortcut, or give the lock an ordinary shortcut that needs no hold.
+`Alt` + `.` speeds the video up and `Alt` + `,` slows it down, by 0.1× a press unless you set another step in settings. YouTube's `Shift` + `>` and `Shift` + `<` change YouTube's own speed setting, which doesn't know about a locked speed. VideoTune's keys start from the speed that is playing, locked or not, and go past YouTube's 2× limit, up to 16×.
+
+Your speed carries over when the tab moves to another video. Turn off **Keep the speed for the next video** in settings to start each video at the player's own speed. Picking a speed in the player's menu hands control back to the player, and YouTube's menu keeps showing its own setting while VideoTune sets the speed. If a quick Space + `B` would have paused or played the video, VideoTune puts it back the way it was. To rebind the lock to another Space shortcut in settings, hold Space before pressing the second key. It can also have an ordinary shortcut that needs no hold. The same keys work on other enabled sites.
 
 ## YouTube watch time
 
@@ -91,7 +94,7 @@ If you used the 1.3 limit, its minutes and Shorts setting carry over with no ext
 
 The popup controls **Align picture to the top** and **Hide the cursor when idle** for the current hostname. Those choices are separate for `www.youtube.com` and `youtube.com`.
 
-The settings page sets the defaults used on other enabled hosts: cursor hiding, auto-align, idle time, zoom step, and move step. It also lists enabled sites, saved displays, keyboard shortcuts, and hosts with their own choices, and checks for updates. Changes save as you make them. Auto-align starts off; idle cursor hiding starts on.
+The settings page sets the defaults used on other enabled hosts: cursor hiding, auto-align, idle time, zoom step, and move step. It also has the playback speed options, enabled sites, saved displays, keyboard shortcuts, and hosts with their own choices, and it checks for updates. Changes save as you make them. Auto-align starts off; idle cursor hiding starts on.
 
 ## Displays and the Mac notch
 
@@ -129,9 +132,9 @@ npm run check
 npm run package
 ```
 
-The package command writes `release/videotune-2.1.0.zip`. It contains the loadable extension, the update scripts, license and user documentation. Publish it on a GitHub release tagged with the version, such as `v2.1.0`, along with a `SHA256SUMS` file that lists it. The update scripts look for those names. Tests and development tools stay in the source repository. The ZIP uses fixed file dates and permissions so repeated packaging of the same files produces the same archive.
+The package command writes `release/videotune-2.2.0.zip`. It contains the loadable extension, the update scripts, license and user documentation. Publish it on a GitHub release tagged with the version, such as `v2.2.0`, along with a `SHA256SUMS` file that lists it. The update scripts look for those names. Tests and development tools stay in the source repository. The ZIP uses fixed file dates and permissions so repeated packaging of the same files produces the same archive.
 
-The automated checks cover syntax, manifest and UI resource paths, permission scope, registration and revocation, teardown, display geometry, video selection, restoration of player styles, the speed lock, and the watch limits.
+The automated checks cover syntax, manifest and UI resource paths, permission scope, registration and revocation, teardown, display geometry, video selection, restoration of player styles, playback speed, the on-screen notes, and the watch limits.
 
 ## License
 
