@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VideoTune",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "minimum_chrome_version": "123",
   "description": "Move and zoom any video, hide the idle cursor, and set YouTube time limits by day, with bedtime, breaks and Shorts controls.",
   "permissions": ["storage", "scripting", "activeTab"],

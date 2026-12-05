@@ -8,7 +8,7 @@ On a notched Mac display, auto-align can place full screen video below the camer
 
 ## Install
 
-Download `videotune-2.2.0.zip` from the [latest release](https://github.com/ansh-shah/videotune/releases/latest) and extract it. You do not need Node.js to use the extension. A git clone of the source also loads, but the update script won't run in one, so use `git pull` there instead.
+Download `videotune-2.2.1.zip` from the [latest release](https://github.com/ansh-shah/videotune/releases/latest) and extract it. You do not need Node.js to use the extension. A git clone of the source also loads, but the update script won't run in one, so use `git pull` there instead.
 
 1. Open `chrome://extensions`.
 2. Turn on **Developer mode**.
@@ -132,7 +132,7 @@ npm run check
 npm run package
 ```
 
-The package command writes `release/videotune-2.2.0.zip`. It contains the loadable extension, the update scripts, license and user documentation. Publish it on a GitHub release tagged with the version, such as `v2.2.0`, along with a `SHA256SUMS` file that lists it. The update scripts look for those names. Tests and development tools stay in the source repository. The ZIP uses fixed file dates and permissions so repeated packaging of the same files produces the same archive.
+The package command writes `release/videotune-2.2.1.zip`. It contains the loadable extension, the update scripts, license and user documentation. Publish it on a GitHub release tagged with the version, such as `v2.2.1`, along with a `SHA256SUMS` file that lists it. The update scripts look for those names. Tests and development tools stay in the source repository. The ZIP uses fixed file dates and permissions so repeated packaging of the same files produces the same archive.
 
 The automated checks cover syntax, manifest and UI resource paths, permission scope, registration and revocation, teardown, display geometry, video selection, restoration of player styles, playback speed, the on-screen notes, and the watch limits.
 
