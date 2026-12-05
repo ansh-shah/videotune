@@ -261,7 +261,7 @@ test('by default the speed follows the tab to a different player', async () => {
   assert.equal(v.defaultPlaybackRate, 1, 'the old player is let go');
 });
 
-test('Alt + . and Alt + , step by 0.1 from the current speed, and stepping leaves the lock', async () => {
+test('Alt + . and Alt + , step by 0.1 from the current speed, and change the locked speed while locked', async () => {
   const app = page();
   const v = video(1.25);
   app.select(v);
@@ -281,8 +281,61 @@ test('Alt + . and Alt + , step by 0.1 from the current speed, and stepping leave
   app.keydown('Period', { altKey: true });
   await settle();
   assert.equal(v.playbackRate, 2.1);
-  assert.equal(app.speedLock.isLocked(), false);
+  assert.equal(app.speedLock.isLocked(), true, 'still locked, now at 2.1×');
+  app.advance(5000);
+  app.keydown('Space');
+  app.keydown('KeyB');
+  app.keyup('Space');
+  await settle();
+  assert.equal(v.playbackRate, 1.05, 'unlocking goes back to the speed from before the lock');
   assert.equal(app.keydown('Period').defaultPrevented, false, 'plain . is left to the page');
+});
+
+test('after adjusting a lock, Space + B switches between normal speed and the adjusted speed', async () => {
+  const app = page();
+  const v = video();
+  app.select(v);
+  const lockKeys = async () => {
+    app.advance(5000);
+    app.keydown('Space');
+    app.keydown('KeyB');
+    app.keyup('Space');
+    await settle();
+    return v.playbackRate;
+  };
+  assert.equal(await lockKeys(), 2);
+  app.keydown('Period', { altKey: true });
+  await settle();
+  assert.equal(v.playbackRate, 2.1);
+  assert.equal(await lockKeys(), 1, 'back to normal, not 2×');
+  assert.equal(await lockKeys(), 2.1, 'locks at the adjusted speed');
+  assert.equal(await lockKeys(), 1);
+  assert.deepEqual(app.huds.map(h => [h.rate, h.locked]),
+    [[2, true], [2.1, true], [1, false], [2.1, true], [1, false]]);
+});
+
+test('changing the Locked speed setting replaces an adjusted lock speed', async () => {
+  const settings = {};
+  const app = page({ settings });
+  const v = video();
+  app.select(v);
+  app.keydown('Space');
+  app.keydown('KeyB');
+  app.keyup('Space');
+  await settle();
+  app.keydown('Period', { altKey: true });
+  app.advance(5000);
+  app.keydown('Space');
+  app.keydown('KeyB');
+  app.keyup('Space');
+  await settle();
+  settings.lockRate = 3;
+  app.advance(5000);
+  app.keydown('Space');
+  app.keydown('KeyB');
+  app.keyup('Space');
+  await settle();
+  assert.equal(v.playbackRate, 3);
 });
 
 test('the lock speed and the step come from settings, and unlocking resumes a stepped speed', async () => {

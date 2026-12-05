@@ -55,7 +55,9 @@
   function stepSpeed(dir) {
     if (!VTX.speedLock) return;
     const result = VTX.speedLock.step(dir);
-    if (result) hud(speedText(result.rate));
+    if (!result) return;
+    if (result.locked) hud(rateLabel(result.rate) + ' speed locked');
+    else hud(speedText(result.rate));
   }
 
   function zoomHud() {

@@ -86,7 +86,7 @@ test('every shortcut note goes through the shared HUD, and speed notes stay 35% 
     cursorHide: module,
     videoFinder: { ...module, getActiveVideo: () => ({}) },
     keybinds: { ...module, init(get, map) { actions = map; } },
-    speedLock: { ...module, toggle() { locked = !locked; return { locked, rate: locked ? 2 : 1 }; }, step: dir => ({ rate: dir > 0 ? 1.1 : 1 }) },
+    speedLock: { ...module, toggle() { locked = !locked; return { locked, rate: locked ? 2 : 1 }; }, step: dir => (dir > 0 ? { rate: 2.1, locked: true } : { rate: 1, locked: false }) },
     hud: { ...module, show(text, ms) { shown.push([text, ms]); } },
     settings: { effective: async () => ({ autoAlign: false, cursorHide: false }), onChange() {} }
   });
@@ -107,7 +107,7 @@ test('every shortcut note goes through the shared HUD, and speed notes stay 35% 
     ['Auto-align on', undefined],
     ['2× speed locked', 945],
     ['Normal speed', 945],
-    ['1.1× speed', undefined],
+    ['2.1× speed locked', undefined],
     ['Normal speed', undefined]
   ]);
 });

@@ -33,6 +33,9 @@
 
   let target = null; // the speed VideoTune is holding, or null when the page's own speed applies
   let lock = null; // while locked: { base, after }. base: speed to unlock to. after: VideoTune speed to resume, or null
+  /* Stepping while locked changes the locked speed for this tab. It lasts
+   * until the Locked speed setting itself changes. */
+  let lockOverride = null; // { rate, setting }
   let video = null; // the element being held at target
   let original = 1; // the element's speed before VideoTune took over, put back on teardown
   let originalDefault = 1;
@@ -66,6 +69,13 @@
       speedStep: isFinite(step) && step > 0 && step <= 4 ? step : d.speedStep,
       carryOver: s && typeof s.speedCarryOver === 'boolean' ? s.speedCarryOver : d.speedCarryOver
     };
+  }
+
+  function lockRate() {
+    const setting = options().lockRate;
+    if (lockOverride && lockOverride.setting === setting) return lockOverride.rate;
+    lockOverride = null;
+    return setting;
   }
 
   function activeVideo() {
@@ -204,7 +214,7 @@
       return { locked: false, rate: current.base };
     }
     if (!el) return null;
-    const rate = options().lockRate;
+    const rate = lockRate();
     const held = info && info.hold && info.hold.video === el ? info.hold : null;
     const before = held ? held.rate : el.playbackRate;
     const after = target !== null && video === el ? target : null;
@@ -217,7 +227,12 @@
     return { locked: true, rate: rate };
   }
 
-  /** The faster / slower shortcuts: dir is 1 or -1. Returns { rate } or null. */
+  /**
+   * The faster / slower shortcuts: dir is 1 or -1. While locked, a step
+   * changes the locked speed and the lock stays on, so the lock shortcut
+   * still goes back to the speed from before the lock.
+   * Returns { rate, locked } or null.
+   */
   function step(dir) {
     if (!started) return null;
     const el = activeVideo();
@@ -225,11 +240,15 @@
     const holding = target !== null && video === el;
     const from = holding ? target : el.playbackRate > 0 ? el.playbackRate : 1;
     const next = Math.min(MAX_RATE, Math.max(MIN_RATE, round(from + dir * options().speedStep)));
+    if (lock && holding) {
+      lockOverride = { rate: next, setting: options().lockRate };
+      hold(el, next, original);
+      return { rate: next, locked: true };
+    }
     const keepOriginal = holding ? original : null;
-    lock = null; // stepping leaves the lock behind
     hold(el, next, from);
     if (keepOriginal !== null) original = keepOriginal;
-    return { rate: next };
+    return { rate: next, locked: false };
   }
 
   function isLocked() {
@@ -269,6 +288,7 @@
 
   function teardown() {
     if (target !== null) stop(original);
+    lockOverride = null;
     started = false;
   }
 
