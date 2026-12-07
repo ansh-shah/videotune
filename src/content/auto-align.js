@@ -32,6 +32,8 @@
   var AR_16_9 = 16 / 9;
   var AR_SLACK = 0.12;          // >12% off 16:9 (Shorts, ultrawide) → use reported AR
   var FS_RECT_RATIO = 0.92;     // video covering this much of the display uses cached 16:9 math
+  var SCREEN_FIT_PX = 2;        // viewport within this of the display size fills the screen
+  var NOTCH_SLACK_PX = 4;       // inset left over after this much reads as already cleared
 
   /* ----------------------------------------------------------------- state */
 
@@ -153,6 +155,35 @@
     if (!vh && profile) vh = profile.height || 0;
     if (!vw || !vh || !rect) return false;
     return rect.width >= vw * FS_RECT_RATIO && rect.height >= vh * FS_RECT_RATIO;
+  }
+
+  /* True when the viewport is the whole display. Some browsers keep full
+   * screen below the camera notch, so the viewport can be shorter than the
+   * display it was measured on, and the cached display math no longer fits. */
+  function fillsScreen(profile) {
+    if (!profile || !profile.width || !profile.height) return false;
+    var vw = 0, vh = 0;
+    try {
+      vw = window.innerWidth || 0;
+      vh = window.innerHeight || 0;
+    } catch (e) { return false; }
+    return Math.abs(vw - profile.width) <= SCREEN_FIT_PX &&
+      Math.abs(vh - profile.height) <= SCREEN_FIT_PX;
+  }
+
+  /* The part of the cached notch inset that reaches into a full screen
+   * viewport. Full screen fills the display from the bottom up, so a viewport
+   * that is shorter than the display starts that many points down, and when
+   * it already starts below the notch there is nothing left to clear. */
+  function fullscreenTopInset(profile) {
+    var inset = profile && profile.topInset > 0 ? profile.topInset : 0;
+    if (!inset || !profile.height) return inset;
+    var vh = 0;
+    try { vh = window.innerHeight || 0; } catch (e) { vh = 0; }
+    if (!vh) return inset;
+    var above = profile.height - vh;
+    var left = inset - (above > 0 ? above : 0);
+    return left > NOTCH_SLACK_PX ? left : 0;
   }
 
   function stateOf(v) {
@@ -415,6 +446,7 @@
       st &&
       st.scale === 1 &&
       profile &&
+      fillsScreen(profile) &&
       nearFullDisplay(rect, profile) &&
       isApprox16x9(videoAR) &&
       typeof profile.letterboxTop16x9 === 'number'
@@ -424,7 +456,7 @@
 
     var w = rect.width;
     var h = rect.height;
-    if (youtube && profile && nearFullDisplay(rect, profile) && isApprox16x9(videoAR)) {
+    if (youtube && fillsScreen(profile) && nearFullDisplay(rect, profile) && isApprox16x9(videoAR)) {
       if (profile.width) w = profile.width;
       if (profile.height) h = profile.height;
     }
@@ -493,7 +525,7 @@
       /* Align to the cached safe top (notch / menu bar), not y = 0. availTop
        * collapses to 0 while fullscreen, which is why the inset is stored
        * per display from a windowed measurement. */
-      refTop = profile && profile.topInset > 0 ? profile.topInset : 0;
+      refTop = fullscreenTopInset(profile);
     } else {
       refTop = layoutTop(rect, st);  // align to the element's own box top
     }

@@ -5,7 +5,7 @@ const { runInNewContext } = require('node:vm');
 
 const source = readFileSync(require.resolve('../src/content/auto-align.js'), 'utf8');
 
-function player(hostname) {
+function player(hostname, profile = { topInset: 30 }) {
   const document = new EventTarget();
   const window = Object.assign(new EventTarget(), { innerWidth: 1000, innerHeight: 800 });
   const state = { x: 0, y: 0, baseY: 0, scale: 1 };
@@ -69,7 +69,7 @@ function player(hostname) {
       onUserChange: cb => { userChange = cb; }
     },
     displays: {
-      current: () => ({ topInset: 30 }),
+      current: () => profile,
       onChange(cb) {
         displayListeners.push(cb);
         return () => displayListeners.splice(displayListeners.indexOf(cb), 1);
@@ -84,7 +84,7 @@ function player(hostname) {
   });
   VTX.autoAlign.init();
   VTX.autoAlign.setEnabled(true);
-  return { document, video, state, layout, advance, tasks, reads, displayListeners, align: VTX.autoAlign,
+  return { document, window, video, state, layout, advance, tasks, reads, displayListeners, align: VTX.autoAlign,
     setVideo(v) { active = v; videoChange(v); },
     pan(y) { state.y = y; userChange(); }
   };
@@ -180,4 +180,28 @@ test('a tainted video stops sampling until a readable source replaces it', () =>
   assert.equal(p.tasks.size, 1);
   p.video.dispatchEvent(new Event('waiting'));
   assert.equal(p.tasks.size, 0);
+});
+
+/* A notched 16-inch MacBook Pro: the display is 1728 × 1117 with a 34 px
+ * notch inset, and a 16:9 YouTube picture is 1728 × 972. */
+function notchedFullscreen(viewportHeight) {
+  const p = player('www.youtube.com', { width: 1728, height: 1117, topInset: 34, letterboxTop16x9: 72.5 });
+  p.window.innerWidth = 1728;
+  p.window.innerHeight = viewportHeight;
+  p.layout.width = 1728;
+  p.layout.height = 972;
+  p.layout.top = (viewportHeight - 972) / 2;
+  p.document.fullscreenElement = p.video;
+  p.setVideo(p.video);
+  p.advance(500);
+  return p.layout.top + p.state.baseY;
+}
+
+test('full screen that covers the notch lands the picture just below it', () => {
+  assert.equal(notchedFullscreen(1117), 34);
+});
+
+test('full screen that already sits below the notch lands the picture at the top', () => {
+  // Brave on macOS can stop full screen below the camera: 1117 − 33 = 1084.
+  assert.equal(notchedFullscreen(1084), 0);
 });
