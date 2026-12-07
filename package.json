@@ -1,6 +1,6 @@
 {
   "name": "videotune",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "private": true,
   "description": "Keyboard video framing, top alignment and cursor hiding for Chromium.",
   "license": "MIT",
