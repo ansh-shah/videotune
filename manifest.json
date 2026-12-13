@@ -6,7 +6,7 @@
   "description": "Move and zoom any video, hide the idle cursor, and set YouTube time limits by day, with bedtime, breaks and Shorts controls.",
   "permissions": ["storage", "scripting", "activeTab"],
   "host_permissions": ["*://*.youtube.com/*", "*://*.nebula.tv/*"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "optional_host_permissions": ["*://*/*"],
   "background": {
     "service_worker": "src/background/service-worker.js"
   },
